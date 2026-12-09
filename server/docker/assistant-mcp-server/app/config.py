@@ -95,27 +95,18 @@ class Settings:
             return
         if not self.admin_username.strip():
             raise ValueError("ADMIN_USERNAME must be configured")
-        secrets = (
+        required_secrets = (
             ("ADMIN_PASSWORD", self.admin_password, 32),
             ("ADMIN_SESSION_SECRET", self.admin_session_secret, 32),
             ("ESP32_API_KEY", self.esp32_api_key, 32),
             ("MCP_CLIENT_API_KEY", self.mcp_client_api_key, 32),
-            ("HERMES_API_KEY", self.hermes_api_key, 32),
-            ("OPENAI_API_KEY", self.openai_api_key, 32),
         )
         weak_markers = (
             "replace-with", "change-me", "changeme", "your-", "example", "test-",
         )
-        for name, value, minimum in secrets:
+        for name, value, minimum in required_secrets:
             if not value:
-                if name in {
-                    "ADMIN_PASSWORD",
-                    "ADMIN_SESSION_SECRET",
-                    "ESP32_API_KEY",
-                    "MCP_CLIENT_API_KEY",
-                }:
-                    raise ValueError(f"{name} must be configured")
-                continue
+                raise ValueError(f"{name} must be configured")
             if len(value.encode()) < minimum:
                 raise ValueError(f"{name} must be at least {minimum} characters")
             if value.lower().startswith(weak_markers):

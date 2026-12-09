@@ -15,8 +15,25 @@ jobs:
           cache-dependency-path: tests/requirements.txt
       - run: python -m pip install -r tests/requirements.txt
       - run: python -m pytest -q tests/test_*.py
+  live-llm-smoke:
+    runs-on: ubuntu-latest
+    env:
+      LIVE_OPENAI_BASE_URL: ${{ secrets.OPENAI_BASE_URL }}
+      LIVE_OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      LIVE_OPENAI_MODEL: ${{ secrets.OPENAI_MODEL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: tests/requirements.txt
+      - run: python -m pip install -r tests/requirements.txt
+      - run: python -m pytest -q -rs tests/integration/test_live_llm.py
   browser-e2e:
     runs-on: ubuntu-latest
+    env:
+      PLAYWRIGHT_ARTIFACTS_DIR: ${{ runner.temp }}/playwright-artifacts
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -28,4 +45,76 @@ jobs:
             tests/e2e/requirements.txt
       - run: python -m pip install -r tests/e2e/requirements.txt
       - run: python -m playwright install --with-deps chromium
-      - run: python -m pytest -q tests/e2e
+      - run: python -m pytest -q tests/e2e --junitxml=${{ runner.temp }}/playwright-results.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: playwright-browser-evidence
+          path: |
+            ${{ runner.temp }}/playwright-artifacts
+            ${{ runner.temp }}/playwright-results.xml
+          if-no-files-found: warn
+          retention-days: 7
+  speech-model-integration:
+    runs-on: ubuntu-latest
+    env:
+      RUN_REAL_SPEECH_INTEGRATION: "1"
+      RUN_REAL_VOICE_PIPELINE: "1"
+      KOKORO_MODEL_PATH: ${{ runner.temp }}/hermes-models/kokoro-v1.0.onnx
+      KOKORO_VOICES_PATH: ${{ runner.temp }}/hermes-models/voices-v1.0.bin
+      WHISPER_MODEL_CACHE: ${{ runner.temp }}/hermes-models/whisper
+      WHISPER_MODEL: base
+      KOKORO_DOWNLOAD_TIMEOUT_SECONDS: "600"
+      SPEECH_INTEGRATION_ARTIFACT_DIR: ${{ runner.temp }}/speech-model-artifacts
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            tests/requirements.txt
+            server/docker/requirements.txt
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/hermes-models
+          key: speech-model-assets-${{ runner.os }}-kokoro-v1.1-whisper-base
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - run: python -m pip install -r tests/e2e/requirements.txt -r server/docker/requirements.txt
+      - run: python -m playwright install --with-deps chromium
+      - run: python -m pytest -q -s tests/integration/test_speech_models.py tests/integration/test_voice_pipeline.py --junitxml=${{ runner.temp }}/speech-model-integration.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: speech-model-integration-results
+          path: |
+            ${{ runner.temp }}/speech-model-integration.xml
+            ${{ runner.temp }}/speech-model-artifacts
+          if-no-files-found: warn
+          retention-days: 7
+  firmware-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: python -m pip install platformio==6.2.0
+      - run: pio run
+        working-directory: firmware/esp32
+      - uses: actions/upload-artifact@v4
+        with:
+          name: esp32-firmware-build
+          path: |
+            firmware/esp32/.pio/build/esp32dev/bootloader.bin
+            firmware/esp32/.pio/build/esp32dev/partitions.bin
+            firmware/esp32/.pio/build/esp32dev/firmware.bin
+          if-no-files-found: error
+          retention-days: 7
+  container-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --tag esp32-hermes-home-assistant:ci-smoke -f server/docker/Dockerfile .
+      - run: HERMES_SMOKE_IMAGE=esp32-hermes-home-assistant:ci-smoke python3 tests/container_smoke.py

@@ -1,6 +1,10 @@
+import asyncio
 import os
+import shutil
+import tempfile
+import threading
 from pathlib import Path
-from urllib.request import urlretrieve
+from urllib.request import urlopen
 
 import numpy as np
 import soundfile as sf
@@ -15,6 +19,16 @@ model_path = Path(os.getenv("KOKORO_MODEL_PATH", "/models/kokoro/kokoro-v1.0.onn
 voices_path = Path(os.getenv("KOKORO_VOICES_PATH", "/models/kokoro/voices-v1.0.bin"))
 selected = {"language": os.getenv("TTS_LANGUAGE", "en-US"), "gender": os.getenv("TTS_GENDER", "female")}
 kokoro = None
+model_lock = threading.Lock()
+model_status = "not_loaded"
+model_error = None
+DOWNLOAD_TIMEOUT_SECONDS = float(os.getenv("KOKORO_DOWNLOAD_TIMEOUT_SECONDS", "300"))
+SYNTHESIS_TIMEOUT_SECONDS = float(os.getenv("KOKORO_REQUEST_TIMEOUT_SECONDS", "120"))
+
+if DOWNLOAD_TIMEOUT_SECONDS <= 0:
+    raise ValueError("KOKORO_DOWNLOAD_TIMEOUT_SECONDS must be positive")
+if SYNTHESIS_TIMEOUT_SECONDS <= 0:
+    raise ValueError("KOKORO_REQUEST_TIMEOUT_SECONDS must be positive")
 
 
 class Selection(BaseModel):
@@ -28,27 +42,58 @@ class Synthesis(BaseModel):
     gender: str | None = None
 
 
+def download_asset(url: str, path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path = None
+    try:
+        with urlopen(url, timeout=DOWNLOAD_TIMEOUT_SECONDS) as response:
+            with tempfile.NamedTemporaryFile(
+                dir=path.parent, prefix=f".{path.name}.", suffix=".part", delete=False
+            ) as temporary:
+                temporary_path = Path(temporary.name)
+                shutil.copyfileobj(response, temporary)
+                temporary.flush()
+                os.fsync(temporary.fileno())
+        if temporary_path.stat().st_size == 0:
+            raise OSError(f"Downloaded asset is empty: {path.name}")
+        os.replace(temporary_path, path)
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+
+
 def load_model():
-    global kokoro
+    global kokoro, model_status, model_error
     if kokoro is not None:
         return kokoro
-    for path, variable in ((model_path, "KOKORO_MODEL_URL"), (voices_path, "KOKORO_VOICES_URL")):
-        url = os.getenv(variable, "")
-        if not path.exists() and url:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            urlretrieve(url, path)
-    if not model_path.is_file() or not voices_path.is_file():
-        raise HTTPException(
-            status_code=503,
-            detail="Kokoro ONNX assets are not present; set model paths and optional download URLs.",
-        )
-    try:
-        from kokoro_onnx import Kokoro
+    with model_lock:
+        if kokoro is not None:
+            return kokoro
+        model_status = "loading"
+        model_error = None
+        try:
+            for path, variable in (
+                (model_path, "KOKORO_MODEL_URL"),
+                (voices_path, "KOKORO_VOICES_URL"),
+            ):
+                url = os.getenv(variable, "")
+                if (not path.is_file() or path.stat().st_size == 0) and url:
+                    download_asset(url, path)
+            if not model_path.is_file() or not voices_path.is_file():
+                raise FileNotFoundError(
+                    "Kokoro ONNX assets are missing; configure model paths and download URLs."
+                )
+            from kokoro_onnx import Kokoro
 
-        kokoro = Kokoro(str(model_path), str(voices_path))
-        return kokoro
-    except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"Could not load Kokoro ONNX assets: {exc}") from exc
+            kokoro = Kokoro(str(model_path), str(voices_path))
+            model_status = "ready"
+            return kokoro
+        except Exception as exc:
+            model_status = "failed"
+            model_error = f"{type(exc).__name__}: {exc}"
+            raise HTTPException(
+                status_code=503, detail=f"Could not load Kokoro ONNX assets: {model_error}"
+            ) from exc
 
 
 def loaded_voices() -> set[str]:
@@ -59,7 +104,14 @@ def loaded_voices() -> set[str]:
 
 @app.get("/health")
 async def health():
-    return {"ok": True, "loaded": kokoro is not None, "assets_present": model_path.is_file() and voices_path.is_file()}
+    return {
+        "ok": True,
+        "loaded": kokoro is not None,
+        "ready": kokoro is not None,
+        "status": model_status,
+        "error": model_error,
+        "assets_present": model_path.is_file() and voices_path.is_file(),
+    }
 
 
 @app.get("/languages")
@@ -72,7 +124,7 @@ async def languages():
 
 @app.get("/voices")
 async def voices():
-    available = loaded_voices()
+    available = await asyncio.to_thread(loaded_voices)
     return {"available": sorted(available), "curated": {
         language: {
             gender: {"voice_id": voice_id, "available": voice_id in available}
@@ -101,12 +153,16 @@ async def synthesize(request: Synthesis):
     if gender not in {"male", "female"}:
         raise HTTPException(status_code=422, detail="gender must be 'male' or 'female'")
     try:
-        instance = load_model()
+        instance = await asyncio.to_thread(load_model)
         try:
-            voice, lang, fallback = choose_voice(language, gender, loaded_voices())
+            available = await asyncio.to_thread(loaded_voices)
+            voice, lang, fallback = choose_voice(language, gender, available)
         except ValueError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
-        samples, sample_rate = instance.create(request.text, voice=voice, lang=lang)
+        samples, sample_rate = await asyncio.wait_for(
+            asyncio.to_thread(instance.create, request.text, voice=voice, lang=lang),
+            timeout=SYNTHESIS_TIMEOUT_SECONDS,
+        )
         from io import BytesIO
 
         audio = BytesIO()
@@ -118,6 +174,11 @@ async def synthesize(request: Synthesis):
         )
     except HTTPException:
         raise
+    except TimeoutError as exc:
+        raise HTTPException(
+            status_code=504,
+            detail=f"Speech synthesis exceeded {SYNTHESIS_TIMEOUT_SECONDS:g} seconds",
+        ) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Speech synthesis failed: {exc}") from exc
 

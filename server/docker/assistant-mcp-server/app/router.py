@@ -9,6 +9,38 @@ from .tools import ToolHandlers, TOOLS
 from .voice_commands import parse_voice_command
 
 
+def _completion_message(response) -> dict:
+    try:
+        data = response.json()
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=502, detail="OpenAI-compatible provider returned invalid JSON"
+        ) from exc
+    if not isinstance(data, dict):
+        raise HTTPException(
+            status_code=502, detail="OpenAI-compatible provider returned a malformed response"
+        )
+    choices = data.get("choices")
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        raise HTTPException(
+            status_code=502, detail="OpenAI-compatible provider returned no chat choices"
+        )
+    message = choices[0].get("message")
+    if not isinstance(message, dict):
+        raise HTTPException(
+            status_code=502, detail="OpenAI-compatible provider returned no assistant message"
+        )
+    if message.get("content") is not None and not isinstance(message["content"], str):
+        raise HTTPException(
+            status_code=502, detail="OpenAI-compatible provider returned invalid message content"
+        )
+    if not isinstance(message.get("tool_calls", []), list):
+        raise HTTPException(
+            status_code=502, detail="OpenAI-compatible provider returned invalid tool calls"
+        )
+    return message
+
+
 class BrainRouter:
     def __init__(self, settings: Settings, state: RuntimeState, tools: ToolHandlers):
         self.settings = settings
@@ -76,33 +108,67 @@ class BrainRouter:
             ],
             "tool_choice": "auto",
         }
+        endpoint = f"{self.settings.openai_base_url.rstrip('/')}/chat/completions"
         try:
             async with httpx.AsyncClient(timeout=60) as client:
-                response = await client.post(
-                    f"{self.settings.openai_base_url}/chat/completions", headers=headers, json=payload
-                )
+                response = await client.post(endpoint, headers=headers, json=payload)
                 response.raise_for_status()
-                data = response.json()
-                choice = data["choices"][0]["message"]
+                choice = _completion_message(response)
                 calls = choice.get("tool_calls", [])
                 if calls:
                     payload["messages"].append(choice)
                     for call in calls:
+                        if not isinstance(call, dict) or not isinstance(call.get("function"), dict):
+                            raise HTTPException(
+                                status_code=502,
+                                detail="OpenAI-compatible provider returned a malformed tool call",
+                            )
+                        call_id = call.get("id")
+                        function = call["function"]
+                        name = function.get("name")
+                        arguments_text = function.get("arguments", "{}")
+                        if not isinstance(call_id, str) or not call_id or not isinstance(name, str):
+                            raise HTTPException(
+                                status_code=502,
+                                detail="OpenAI-compatible provider returned a malformed tool call",
+                            )
+                        if not isinstance(arguments_text, str):
+                            raise HTTPException(
+                                status_code=502,
+                                detail="OpenAI-compatible tool arguments must be JSON text",
+                            )
+                        try:
+                            arguments = json.loads(arguments_text or "{}")
+                        except json.JSONDecodeError as exc:
+                            raise HTTPException(
+                                status_code=502,
+                                detail="OpenAI-compatible tool call returned invalid JSON arguments",
+                            ) from exc
+                        if not isinstance(arguments, dict):
+                            raise HTTPException(
+                                status_code=502,
+                                detail="OpenAI-compatible tool arguments must be a JSON object",
+                            )
                         result = await self.tools.call(
-                            call["function"]["name"],
-                            json.loads(call["function"]["arguments"] or "{}"),
+                            name,
+                            arguments,
                         )
                         payload["messages"].append({
-                            "role": "tool", "tool_call_id": call["id"], "content": json.dumps(result)
+                            "role": "tool", "tool_call_id": call_id, "content": json.dumps(result)
                         })
-                    response = await client.post(
-                        f"{self.settings.openai_base_url}/chat/completions", headers=headers, json=payload
-                    )
+                    response = await client.post(endpoint, headers=headers, json=payload)
                     response.raise_for_status()
-                    data = response.json()
-                    choice = data["choices"][0]["message"]
-                return {"reply": choice["content"] or "", "brain_mode": "openai_compatible"}
-        except (httpx.HTTPError, KeyError, ValueError, json.JSONDecodeError) as exc:
+                    choice = _completion_message(response)
+                reply = choice.get("content")
+                if not isinstance(reply, str) or not reply.strip():
+                    raise HTTPException(
+                        status_code=502,
+                        detail="OpenAI-compatible provider returned an empty assistant response",
+                    )
+                return {"reply": reply, "brain_mode": "openai_compatible"}
+        except httpx.HTTPError as exc:
+            raise HTTPException(status_code=502, detail=f"OpenAI-compatible request failed: {exc}") from exc
+        except ValueError as exc:
             raise HTTPException(status_code=502, detail=f"OpenAI-compatible request failed: {exc}") from exc
 
     async def _hermes(self, message: str) -> dict:

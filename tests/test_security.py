@@ -31,6 +31,26 @@ def test_production_settings_require_admin_and_api_secrets(monkeypatch):
         Settings.from_env()
 
 
+def test_provider_keys_do_not_use_local_secret_length_rules(monkeypatch):
+    monkeypatch.setenv("UNIT_TEST_MODE", "false")
+    monkeypatch.setenv("ADMIN_USERNAME", "admin")
+    monkeypatch.setenv("ADMIN_PASSWORD", "p" * 32)
+    monkeypatch.setenv("ADMIN_SESSION_SECRET", "s" * 32)
+    monkeypatch.setenv("ESP32_API_KEY", "e" * 32)
+    monkeypatch.setenv("MCP_CLIENT_API_KEY", "m" * 32)
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://provider.example/v1/")
+    monkeypatch.setenv("OPENAI_API_KEY", "short-provider-token")
+    monkeypatch.setenv("OPENAI_MODEL", "model")
+    monkeypatch.setenv("HERMES_BASE_URL", "https://hermes.example")
+    monkeypatch.setenv("HERMES_API_KEY", "short-hermes-token")
+
+    settings = Settings.from_env()
+
+    assert settings.openai_configured
+    assert settings.hermes_configured
+    assert settings.openai_base_url == "https://provider.example/v1"
+
+
 def test_secret_redaction_removes_keys_and_secret_values():
     settings = replace(
         Settings.from_env(),
