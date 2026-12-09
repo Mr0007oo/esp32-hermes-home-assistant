@@ -1,0 +1,112 @@
+services:
+  assistant-mcp-server:
+    image: "${IMAGE_REGISTRY:-ghcr.io}/${IMAGE_NAMESPACE:-mr0007oo}/assistant-mcp-server:${IMAGE_TAG:-latest}"
+    pull_policy: ${IMAGE_PULL_POLICY:-missing}
+    build:
+      context: ../..
+      dockerfile: server/docker/assistant-mcp-server/Dockerfile
+    env_file: .env
+    environment:
+      WHISPER_BASE_URL: ${WHISPER_BASE_URL:-http://faster-whisper:8001}
+      KOKORO_BASE_URL: ${KOKORO_BASE_URL:-http://kokoro-onnx:8002}
+    ports:
+      - "${ASSISTANT_PORT:-8000}:8000"
+    depends_on:
+      faster-whisper:
+        condition: service_healthy
+      kokoro-onnx:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    restart: unless-stopped
+
+  mcp-server:
+    image: "${IMAGE_REGISTRY:-ghcr.io}/${IMAGE_NAMESPACE:-mr0007oo}/assistant-mcp-server:${IMAGE_TAG:-latest}"
+    pull_policy: ${IMAGE_PULL_POLICY:-missing}
+    build:
+      context: ../..
+      dockerfile: server/docker/assistant-mcp-server/Dockerfile
+    command: ["python", "-m", "app.mcp_server"]
+    environment:
+      ASSISTANT_API_BASE_URL: ${ASSISTANT_API_BASE_URL:-http://assistant-mcp-server:8000}
+      MCP_PORT: 8081
+      MCP_CLIENT_API_KEY: ${MCP_CLIENT_API_KEY:-}
+    ports:
+      - "${MCP_PORT:-8081}:8081"
+    depends_on:
+      assistant-mcp-server:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import socket; socket.create_connection(('127.0.0.1', 8081), timeout=3).close()"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+
+  faster-whisper:
+    image: "${IMAGE_REGISTRY:-ghcr.io}/${IMAGE_NAMESPACE:-mr0007oo}/faster-whisper:${IMAGE_TAG:-latest}"
+    pull_policy: ${IMAGE_PULL_POLICY:-missing}
+    build:
+      context: ./faster-whisper
+    environment:
+      WHISPER_MODEL: ${WHISPER_MODEL:-base}
+      WHISPER_DEVICE: ${WHISPER_DEVICE:-cpu}
+      WHISPER_COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-int8}
+    ports:
+      - "${WHISPER_PORT:-8001}:8001"
+    volumes:
+      - whisper-models:/models
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=3)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    restart: unless-stopped
+
+  kokoro-onnx:
+    image: "${IMAGE_REGISTRY:-ghcr.io}/${IMAGE_NAMESPACE:-mr0007oo}/kokoro-onnx:${IMAGE_TAG:-latest}"
+    pull_policy: ${IMAGE_PULL_POLICY:-missing}
+    build:
+      context: ./kokoro-onnx
+    environment:
+      KOKORO_MODEL_PATH: ${KOKORO_MODEL_PATH:-/models/kokoro-v1.0.onnx}
+      KOKORO_VOICES_PATH: ${KOKORO_VOICES_PATH:-/models/voices-v1.0.bin}
+      KOKORO_MODEL_URL: ${KOKORO_MODEL_URL:-}
+      KOKORO_VOICES_URL: ${KOKORO_VOICES_URL:-}
+    ports:
+      - "${KOKORO_PORT:-8002}:8002"
+    volumes:
+      - kokoro-models:/models
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/health', timeout=3)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    restart: unless-stopped
+
+volumes:
+  whisper-models:
+  kokoro-models:

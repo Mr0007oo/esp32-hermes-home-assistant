@@ -1,0 +1,10 @@
+.git
+.pio
+.pytest_cache
+__pycache__
+**/__pycache__
+node_modules
+**/node_modules
+*.py[cod]
+server/docker/.env
+server/docker/**/.env

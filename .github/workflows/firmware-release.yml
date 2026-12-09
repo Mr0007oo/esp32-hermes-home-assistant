@@ -1,0 +1,24 @@
+name: ESP32 firmware artifacts
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - run: python -m pip install platformio
+      - name: Build firmware
+        working-directory: firmware/esp32
+        run: pio run
+      - uses: actions/upload-artifact@v4
+        with:
+          name: esp32-hermes-firmware
+          path: |
+            firmware/esp32/.pio/build/esp32dev/bootloader.bin
+            firmware/esp32/.pio/build/esp32dev/partitions.bin
+            firmware/esp32/.pio/build/esp32dev/firmware.bin

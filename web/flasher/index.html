@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#070B14">
+  <title>Firmware Flasher</title>
+  <style>
+    :root{color-scheme:dark;font:15px/1.5 system-ui,sans-serif;color:#e2e8f0;background:#070B14;--cyan:#00F5D4;--violet:#7B2CBF;--line:rgba(148,163,184,.18)}
+    body{max-width:950px;margin:2rem auto;padding:0 1rem;background:radial-gradient(ellipse at 18% 0%,#15243a,transparent 45%),#070B14}
+    section{background:rgba(15,23,42,.78);border:1px solid var(--line);border-radius:16px;padding:1rem;margin:1rem 0;backdrop-filter:blur(14px);box-shadow:0 12px 40px #0003}section:nth-of-type(even){border-color:#7b2cbf66}
+    h1,h2{color:var(--cyan);letter-spacing:.06em}button,input{font:inherit;color:inherit;background:#0b1220;padding:.6rem;margin:.25rem;border-radius:8px;border:1px solid #334155}
+    button{color:var(--cyan);border-color:#00f5d477;cursor:pointer}button:disabled{opacity:.45;cursor:not-allowed}
+    pre{height:280px;overflow:auto;background:#030712;color:#00F5D4;border:1px solid var(--line);border-radius:9px;padding:.75rem;white-space:pre-wrap;font:12px/1.55 ui-monospace,monospace}
+    progress{accent-color:var(--cyan);width:min(360px,100%);height:12px}#manifestStatus{color:#94a3b8}
+  </style>
+</head>
+<body>
+  <h1 id="pageTitle">Firmware Flasher</h1>
+  <p id="branding">Connect to the assistant API to load server branding and creator information.</p>
+  <p><label>Assistant API <input id="apiBase" placeholder="https://assistant.example.com"></label>
+    <button id="loadBranding">Load server branding</button></p>
+  <p>Use Chrome or Edge over HTTPS/localhost. Choose a manifest, connect to the ESP32 USB serial port, and flash its listed images.</p>
+  <section>
+    <label>Manifest JSON <input type="file" id="manifestFile" accept=".json,application/json"></label>
+    <button id="defaultManifest">Load repository manifest</button>
+    <p>Or select one application binary (default flash address 0x10000; a full manifest is recommended):
+      <input type="file" id="binaryFile" accept=".bin">
+      <input id="binaryAddress" value="0x10000" aria-label="Flash address" size="10"></p>
+    <p id="manifestStatus">No manifest loaded.</p><pre id="parts"></pre>
+    <button id="connect">Connect serial</button><button id="flash" disabled>Flash firmware</button>
+    <button id="monitor" disabled>Start serial monitor</button>
+    <progress id="progress" max="100" value="0"></progress><span id="progressText">0%</span>
+  </section>
+  <section><h2>Live serial console / flasher log</h2><pre id="console"></pre></section>
+  <script type="module" src="./flasher.js"></script>
+</body>
+</html>

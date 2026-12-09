@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Assistant Console</title>
+  <style>
+    :root{font:16px system-ui;color:#172033;background:#f1f5f9}body{max-width:980px;margin:2rem auto;padding:0 1rem}
+    h1{margin-bottom:.2rem}.muted{color:#64748b}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:1rem}
+    section{background:white;border:1px solid #dbe3ee;border-radius:12px;padding:1rem;box-shadow:0 2px 6px #0f172a0b}
+    button,select,input{font:inherit;padding:.55rem .7rem;border:1px solid #cbd5e1;border-radius:7px;margin:.2rem}
+    button{background:#1d4ed8;color:white;border:0;cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere}
+    .pill{display:inline-block;background:#dbeafe;color:#1e40af;border-radius:99px;padding:.2rem .6rem}
+  </style>
+</head>
+<body>
+  <h1 id="brandTitle">Assistant Console</h1><p class="muted">On-device status, controls, and live assistant capabilities.</p>
+  <div class="grid">
+    <section><h2>Identity &amp; Live Capabilities</h2><div id="identity">Loading…</div></section>
+    <section><h2>Device status</h2><div id="device">Loading…</div>
+      <button onclick="tool('read_ultrasonic')">Read distance</button>
+      <button onclick="tool('set_led',{on:true})">LED on</button><button onclick="tool('set_led',{on:false})">LED off</button>
+      <button onclick="tool('set_fan',{on:true,speed:180})">Fan on</button><button onclick="tool('set_fan',{on:false})">Fan off</button>
+    </section>
+    <section><h2>Speech</h2><label>Language <select id="language">
+      <option value="en-US">English (US)</option><option value="en-GB">English (UK)</option><option value="hi">Hindi</option>
+      <option value="es">Spanish</option><option value="fr">French</option><option value="ja">Japanese</option>
+      <option value="zh">Mandarin Chinese</option><option value="it">Italian</option><option value="pt">Portuguese</option>
+    </select></label><select id="gender"><option>female</option><option>male</option></select>
+      <button onclick="setVoice()">Apply voice</button><p id="voiceState"></p>
+    </section>
+    <section id="taskPanel"><h2>Hermes Active Task</h2><div id="task">No active task</div></section>
+  </div>
+  <script>
+    async function api(url, options){const r=await fetch(url,options);if(!r.ok)throw Error((await r.text())||r.statusText);return r.json()}
+    function esc(value){return String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+    async function refresh(){
+      const [c,s]=await Promise.all([api('/api/capabilities'),api('/api/status')]);
+      document.title=c.dashboard_title||'Assistant Console';
+      document.querySelector('#brandTitle').textContent=c.dashboard_title||'Assistant Console';
+      document.querySelector('#taskPanel').hidden=c.brain_mode!=='hermes';
+      document.querySelector('#identity').innerHTML=`<b>${esc(c.assistant_name)}</b><p>Created by ${esc(c.creator_name)}<br>${esc(c.creator_details)}</p><p>${esc(c.project_description)}</p><p>Brain: <span class="pill">${esc(c.brain_mode)}</span></p><b>Capabilities</b><ul>${c.allowed_capabilities.map(x=>`<li>${esc(x)}</li>`).join('')}</ul><p>ESP32: ${c.esp32.connected?'connected':'not connected'}${c.esp32.simulation?' (simulation)':''}<br>Heartbeat: ${esc(c.esp32.last_heartbeat||'none')}</p>`;
+      document.querySelector('#device').textContent=JSON.stringify(s.device_status,null,2);
+      document.querySelector('#task').textContent=s.active_task?`Task: ${s.active_task.current_task||s.active_task.task||s.active_task.name||'Active'}\nStep: ${s.active_task.current_step||s.active_task.step||'—'}\nTimestamp: ${s.active_task.timestamp||'—'}\n\n${JSON.stringify(s.active_task,null,2)}`:'No active task';
+      document.querySelector('#voiceState').textContent=`Current voice: ${s.tts.language} / ${s.tts.gender}`;
+    }
+    async function tool(name,arguments_={}){try{const r=await api(`/api/tools/${name}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({arguments:arguments_})});document.querySelector('#device').textContent=JSON.stringify(r,null,2);await refresh()}catch(e){alert(e.message)}}
+    async function setVoice(){try{await api('/api/voice',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({language:document.querySelector('#language').value,gender:document.querySelector('#gender').value})});await refresh()}catch(e){alert(e.message)}}
+    refresh().catch(e=>document.body.insertAdjacentText('beforeend',e.message));
+    const socket=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/ws/events`);
+    socket.onmessage=event=>{const data=JSON.parse(event.data);if(data.type==='hermes_task')document.querySelector('#task').textContent=`Task: ${data.task.current_task||data.task.task||data.task.name||'Active'}\nStep: ${data.task.current_step||data.task.step||'—'}\nTimestamp: ${data.timestamp||data.task.timestamp||'—'}\n\n${JSON.stringify(data.task,null,2)}`;if(data.type==='device_status')refresh()};
+    setInterval(()=>refresh().catch(()=>{}),10000);
+  </script>
+</body>
+</html>
