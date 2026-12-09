@@ -40,20 +40,28 @@ if [[ ! -f .env ]]; then
   exit 1
 fi
 
-if [[ -n "$platform" ]]; then
-  export DOCKER_DEFAULT_PLATFORM="$platform"
+mapfile -t images < <(docker compose config --images | sort -u)
+if ((${#images[@]} != 1)); then
+  echo "Expected one combined server image, resolved ${#images[@]}." >&2
+  exit 1
 fi
+image="${images[0]}"
 
 if [[ "$action" == build ]]; then
-  docker compose build
+  if [[ -n "$platform" ]]; then
+    docker buildx build \
+      --platform "$platform" \
+      --load \
+      --tag "$image" \
+      --file Dockerfile \
+      ../..
+  else
+    docker compose build
+  fi
+elif [[ -n "$platform" ]]; then
+  docker pull --platform "$platform" "$image"
 else
-  docker compose pull
-fi
-
-mapfile -t images < <(docker compose config --images | sort -u)
-if ((${#images[@]} == 0)); then
-  echo "Compose did not resolve any container images." >&2
-  exit 1
+  docker pull "$image"
 fi
 
 output_dir="$(dirname "$output")"
@@ -68,8 +76,13 @@ fi
 bundle_dir="$(mktemp -d)"
 trap 'rm -rf "$bundle_dir"' EXIT
 mkdir -p "$bundle_dir/server/docker"
-docker save --output "$bundle_dir/server/docker/images.tar" "${images[@]}"
-cp docker-compose.yml .env.example DEPLOY.md "$bundle_dir/server/docker/"
-printf '%s\n' "${images[@]}" > "$bundle_dir/server/docker/images.txt"
+docker save --output "$bundle_dir/server/docker/images.tar" "$image"
+cp docker-compose.yml DEPLOY.md "$bundle_dir/server/docker/"
+image_tag="${image##*:}"
+awk -v image_tag="$image_tag" '
+  /^IMAGE_TAG=/ { print "IMAGE_TAG=" image_tag; next }
+  { print }
+' .env.example > "$bundle_dir/server/docker/.env.example"
+printf '%s\n' "$image" > "$bundle_dir/server/docker/images.txt"
 tar -czf "$output" -C "$bundle_dir" .
 echo "Created deployment bundle: $output"

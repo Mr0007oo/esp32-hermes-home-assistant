@@ -354,6 +354,7 @@ def test_named_pca_devices_reattach_and_approval_actions(page, web_services):
         {"name": "E2E Entry Door", "type": "door_servo", "channel": 0},
     )
     assert devices["status"] == 200
+    expect(page.locator("#deviceList")).to_contain_text("E2E Entry Door")
     device_text = page.locator("#deviceList").inner_text()
     for channel in range(16):
         assert f"CH{channel} / I2C GPIO 21/22" in device_text

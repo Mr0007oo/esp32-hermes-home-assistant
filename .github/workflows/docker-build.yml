@@ -1,4 +1,4 @@
-name: Docker images
+name: Docker image
 on:
   push:
     branches: [main]
@@ -10,27 +10,27 @@ on:
         description: Optional additional image tag
         required: false
         type: string
+
 env:
   IMAGE_REGISTRY: ghcr.io
   IMAGE_NAMESPACE: mr0007oo
+  IMAGE_NAME: esp32-hermes-home-assistant
+
 jobs:
   build:
+    name: Build ${{ matrix.arch }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
     strategy:
+      fail-fast: false
       matrix:
         include:
-          - service: assistant-mcp-server
-            context: .
-            file: server/docker/assistant-mcp-server/Dockerfile
-          - service: faster-whisper
-            context: server/docker/faster-whisper
-            file: server/docker/faster-whisper/Dockerfile
-          - service: kokoro-onnx
-            context: server/docker/kokoro-onnx
-            file: server/docker/kokoro-onnx/Dockerfile
+          - arch: amd64
+            platform: linux/amd64
+          - arch: arm64
+            platform: linux/arm64
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-qemu-action@v3
@@ -42,11 +42,13 @@ jobs:
           registry: ${{ env.IMAGE_REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Generate image tags
+      - name: Generate architecture-specific tags
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ${{ env.IMAGE_REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/${{ matrix.service }}
+          images: ${{ env.IMAGE_REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/${{ env.IMAGE_NAME }}
+          flavor: |
+            suffix=-${{ matrix.arch }}
           tags: |
             type=ref,event=branch
             type=ref,event=tag
@@ -55,11 +57,110 @@ jobs:
             type=raw,value=${{ github.event.inputs.image_tag || 'manual' }},enable=${{ github.event_name == 'workflow_dispatch' && github.event.inputs.image_tag != '' }}
       - uses: docker/build-push-action@v6
         with:
-          context: ${{ matrix.context }}
-          file: ${{ matrix.file }}
-          platforms: linux/amd64,linux/arm64
+          context: .
+          file: server/docker/Dockerfile
+          platforms: ${{ matrix.platform }}
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=${{ matrix.service }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+          cache-from: type=gha,scope=combined-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=combined-${{ matrix.arch }}
+
+  manifest-merge:
+    name: Publish multi-architecture manifest
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.IMAGE_REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Generate unified image tags
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE_REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=ref,event=branch
+            type=ref,event=tag
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
+            type=raw,value=${{ github.event.inputs.image_tag || 'manual' }},enable=${{ github.event_name == 'workflow_dispatch' && github.event.inputs.image_tag != '' }}
+      - name: Merge architecture tags into multi-architecture manifests
+        env:
+          IMAGE: ${{ env.IMAGE_REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/${{ env.IMAGE_NAME }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          set -euo pipefail
+          while IFS= read -r image_tag; do
+            [[ -z "$image_tag" ]] && continue
+            tag="${image_tag##*:}"
+            docker buildx imagetools create \
+              --tag "$image_tag" \
+              "$IMAGE:$tag-amd64" \
+              "$IMAGE:$tag-arm64"
+          done <<< "$TAGS"
+
+  image-bundle:
+    name: Bundle ${{ matrix.arch }} image
+    if: github.event_name != 'pull_request'
+    needs: manifest-merge
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+          - arch: arm64
+            platform: linux/arm64
+    steps:
+      - uses: actions/checkout@v4
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.IMAGE_REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Prepare bundle configuration
+        id: image-tag
+        env:
+          CUSTOM_IMAGE_TAG: ${{ github.event.inputs.image_tag || '' }}
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            tag="$GITHUB_REF_NAME"
+          elif [[ -n "$CUSTOM_IMAGE_TAG" ]]; then
+            tag="$CUSTOM_IMAGE_TAG"
+          elif [[ "$GITHUB_REF_NAME" == "main" ]]; then
+            tag=latest
+          else
+            tag="sha-${GITHUB_SHA:0:7}"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          cp server/docker/.env.example server/docker/.env
+      - name: Save platform-specific image bundle
+        env:
+          IMAGE_TAG: ${{ steps.image-tag.outputs.tag }}
+        run: |
+          cd server/docker
+          ./build-image-bundle.sh \
+            --pull \
+            --platform "${{ matrix.platform }}" \
+            "esp32-hermes-home-assistant-${{ matrix.arch }}.tar.gz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: esp32-hermes-home-assistant-${{ matrix.arch }}
+          path: server/docker/esp32-hermes-home-assistant-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+          retention-days: 7

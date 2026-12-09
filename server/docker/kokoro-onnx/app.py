@@ -11,8 +11,8 @@ import uvicorn
 from voice_selector import LANGUAGES, choose_voice
 
 app = FastAPI(title="Kokoro ONNX TTS")
-model_path = Path(os.getenv("KOKORO_MODEL_PATH", "/models/kokoro-v1.0.onnx"))
-voices_path = Path(os.getenv("KOKORO_VOICES_PATH", "/models/voices-v1.0.bin"))
+model_path = Path(os.getenv("KOKORO_MODEL_PATH", "/models/kokoro/kokoro-v1.0.onnx"))
+voices_path = Path(os.getenv("KOKORO_VOICES_PATH", "/models/kokoro/voices-v1.0.bin"))
 selected = {"language": os.getenv("TTS_LANGUAGE", "en-US"), "gender": os.getenv("TTS_GENDER", "female")}
 kokoro = None
 

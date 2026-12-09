@@ -17,7 +17,7 @@ def get_model():
             os.getenv("WHISPER_MODEL", "base"),
             device=os.getenv("WHISPER_DEVICE", "cpu"),
             compute_type=os.getenv("WHISPER_COMPUTE_TYPE", "int8"),
-            download_root="/models",
+            download_root=os.getenv("WHISPER_MODEL_CACHE", "/models/whisper"),
         )
     return model
 

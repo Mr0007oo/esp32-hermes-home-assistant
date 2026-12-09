@@ -1,9 +1,9 @@
 # ESP32 Hermes Home Assistant
 
 A modular school smart-home voice assistant starter monorepo. It combines ESP32
-sensor/actuator firmware, containerized speech services, an OpenAI-compatible or
-Hermes-backed assistant API, a browser MCP wrapper, and a Web Serial flasher.
-The backend runs in simulation mode until an ESP32 is online.
+sensor/actuator firmware, one combined container running Faster-Whisper,
+Kokoro-ONNX, the assistant API, and MCP HTTP, a browser MCP wrapper, and a Web
+Serial flasher. The backend runs in simulation mode until an ESP32 is online.
 
 ## Repository map
 
@@ -23,8 +23,10 @@ The backend runs in simulation mode until an ESP32 is online.
    Set `ADMIN_COOKIE_SECURE=true` when serving over HTTPS. Add
    the exact deployed web origin to `CORS_ALLOWED_ORIGINS` when hosting the
    wrapper separately.
-2. From `server/docker/`, run `docker compose up --build` to build locally, or
-   `docker compose up -d` to use the configured versioned/published images.
+2. Ensure the shared network exists:
+   `docker network inspect freellm_0007-network >/dev/null 2>&1 || docker network create freellm_0007-network`.
+   From `server/docker/`, run `docker compose up --build` to build locally, or
+   `docker compose up -d` to use the configured versioned/published image.
 3. Open `http://localhost:8000/docs` for the assistant API,
    `http://localhost:8000/` for the dashboard, and
    `http://localhost:8000/api/capabilities` for live identity/capabilities.
@@ -40,9 +42,10 @@ To serve a local firmware build with the browser flasher, copy the three
 PlatformIO images (`bootloader.bin`, `partitions.bin`, `firmware.bin`) into
 `web/flasher/firmware/`; the Pages workflow does this automatically.
 
-The assistant service exposes REST MCP tool adapters at port 8000, and a
-separate MCP Streamable HTTP service at `http://localhost:8081/mcp/` that
-forwards tool calls to the assistant API so both surfaces share live state.
+The combined server exposes the assistant/dashboard REST API on port 8000 and
+the MCP Streamable HTTP service at `http://localhost:8081/mcp/`. Faster-Whisper
+and Kokoro run on internal loopback ports 8001 and 8002 and are not published
+to the host.
 The MCP transport and REST tool calls require `MCP_CLIENT_API_KEY`; send it as
 `X-MCP-Client-Key` or a Bearer token. The wrapper uses the authenticated REST
 API, which avoids requiring browser-side MCP transport support. Faster Whisper
@@ -59,8 +62,9 @@ See `server/docker/.env.example` for every variable and mode selection. Hermes
 is considered configured only when both `HERMES_BASE_URL` and `HERMES_API_KEY`
 are set; it takes precedence over OpenAI-compatible mode. Set `ESP32_BASE_URL`
 to the device's address, and set the firmware's `BACKEND_URL` constant to the
-assistant host reachable from the ESP32. Set the service URLs for STT/TTS to
-their Compose service names when running in Docker. Hermes task progress may be
+assistant host reachable from the ESP32. `WHISPER_BASE_URL` and
+`KOKORO_BASE_URL` default to the combined container's loopback services; change
+them only when overriding that topology. Hermes task progress may be
 posted to `/api/hermes/task` for browser/device streaming;
 `/api/hermes/event` forwards progress to the configured Hermes `/api/events`
 endpoint before broadcasting it locally. Authenticate Hermes agent hooks with
@@ -152,11 +156,15 @@ these tests in a separate browser-E2E job.
 
 ## Versioned multi-architecture images and deployment bundles
 
-The Docker workflow builds all three service images for `linux/amd64` and
-`linux/arm64` (64-bit ARM/aarch64). Pushes to `main` publish `latest`, branch,
-and commit-SHA tags; version tags such as `v1.2.3` publish both the release
-version and commit-SHA tags. A workflow-dispatch run can add a custom image
-tag. Image names use the lowercase namespace `ghcr.io/mr0007oo`.
+The Docker workflow builds the combined server image for `linux/amd64` and
+`linux/arm64` (64-bit ARM/aarch64) in parallel jobs. Each architecture is first
+published with an `-amd64` or `-arm64` suffix, then the manifest job publishes
+the unified tag. Pushes to `main` publish `latest`, branch, and commit-SHA tags;
+version tags such as `v1.2.3` publish the release version and commit-SHA tags.
+A workflow-dispatch run can add a custom image tag. Image names use the
+lowercase namespace `ghcr.io/mr0007oo/esp32-hermes-home-assistant`.
+Successful publish runs also upload separate amd64 and arm64 `docker save`
+bundles as workflow artifacts.
 
 Set `IMAGE_TAG` in `server/docker/.env` to pin a release, for example
 `IMAGE_TAG=v1.2.3`; the default `latest` follows the main branch. For a local
@@ -177,9 +185,13 @@ Extract it on the target machine, load `images.tar`, create and configure
 `.env` from `.env.example`, then run `docker compose up -d`. Model assets are
 not bundled; model volumes persist independently of container upgrades.
 
-Install the requirements file for each service you are developing. Individual
-service Dockerfiles are in their respective directories. Firmware
-builds use the `espressif32` PlatformIO platform; the release workflow uploads
+The unified Docker build uses `server/docker/Dockerfile` and
+`server/docker/requirements.txt`. Kokoro's curated voice registry is copied
+into the image at `/app/voice_selector.py`, with `PYTHONPATH=/app`, so the
+voice selector import works in the combined runtime. The process runner starts
+all four servers, terminates the container if one exits, and its healthcheck
+probes the assistant, STT, TTS, and MCP endpoints. Firmware builds use the
+`espressif32` PlatformIO platform; the release workflow uploads
 the bootloader, partition table, and application images as a flashable artifact.
 GitHub Pages publishes the two static browser apps under separate paths.
 

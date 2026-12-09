@@ -48,10 +48,13 @@ app.add_middleware(
     ],
     expose_headers=["X-Voice-Id", "X-Voice-Fallback"],
 )
-ROOT_WEB_DIR = Path(__file__).resolve().parents[4] / "web/mcp-wrapper"
 CONTAINER_WEB_DIR = Path("/app/web/mcp-wrapper")
-WEB_DIR = CONTAINER_WEB_DIR if CONTAINER_WEB_DIR.is_dir() else ROOT_WEB_DIR
-STATIC_DIR = Path(__file__).parent.parent / "static"
+if CONTAINER_WEB_DIR.is_dir():
+    WEB_DIR = CONTAINER_WEB_DIR
+    STATIC_DIR = Path("/app/static")
+else:
+    WEB_DIR = Path(__file__).resolve().parents[4] / "web/mcp-wrapper"
+    STATIC_DIR = Path(__file__).parent.parent / "static"
 
 
 async def notify_hermes_approval(approval: dict[str, Any]) -> None:
