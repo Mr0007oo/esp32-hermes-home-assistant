@@ -96,7 +96,7 @@ class Settings:
         if not self.admin_username.strip():
             raise ValueError("ADMIN_USERNAME must be configured")
         secrets = (
-            ("ADMIN_PASSWORD", self.admin_password, 32),
+            ("ADMIN_PASSWORD", self.admin_password, None),
             ("ADMIN_SESSION_SECRET", self.admin_session_secret, 32),
             ("ESP32_API_KEY", self.esp32_api_key, 32),
             ("MCP_CLIENT_API_KEY", self.mcp_client_api_key, 32),
@@ -116,7 +116,7 @@ class Settings:
                 }:
                     raise ValueError(f"{name} must be configured")
                 continue
-            if len(value.encode()) < minimum:
+            if minimum is not None and len(value.encode()) < minimum:
                 raise ValueError(f"{name} must be at least {minimum} characters")
             if value.lower().startswith(weak_markers):
                 raise ValueError(f"{name} contains a weak example/default value")
@@ -139,10 +139,9 @@ class Settings:
 
     @property
     def admin_auth_configured(self) -> bool:
-        minimum_password_length = 12 if self.unit_test_mode else 32
         return bool(
             self.admin_username
-            and len(self.admin_password) >= minimum_password_length
+            and self.admin_password
             and len(self.admin_session_secret.encode()) >= 32
         )
 

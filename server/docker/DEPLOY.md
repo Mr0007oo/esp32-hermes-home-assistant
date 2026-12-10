@@ -9,10 +9,10 @@ docker load --input images.tar
 cp .env.example .env
 ```
 
-Edit `.env` before starting the services. Replace all example credentials
-with unique values of at least 32 characters, and
-choose `IMAGE_PULL_POLICY=missing` (the default) to use the loaded images
-without pulling when they are present. Then run:
+Edit `.env` before starting the services. Replace the example admin password
+with a unique password; the session secret and API keys must be at least 32
+characters. Choose `IMAGE_PULL_POLICY=missing` (the default) to use the loaded
+images without pulling when they are present. Then run:
 
 ```sh
 docker network inspect freellm_0007-network >/dev/null 2>&1 || docker network create freellm_0007-network
