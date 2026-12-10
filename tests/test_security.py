@@ -31,6 +31,23 @@ def test_production_settings_require_admin_and_api_secrets(monkeypatch):
         Settings.from_env()
 
 
+def test_production_admin_password_has_no_minimum_length(monkeypatch):
+    monkeypatch.setenv("UNIT_TEST_MODE", "false")
+    monkeypatch.setenv("ADMIN_USERNAME", "admin")
+    monkeypatch.setenv("ADMIN_PASSWORD", "short")
+    monkeypatch.setenv("ADMIN_SESSION_SECRET", "s" * 32)
+    monkeypatch.setenv("ESP32_API_KEY", "e" * 32)
+    monkeypatch.setenv("MCP_CLIENT_API_KEY", "m" * 32)
+
+    settings = Settings.from_env()
+
+    assert settings.admin_auth_configured
+
+    monkeypatch.setenv("ADMIN_PASSWORD", "replace-with-weak-password")
+    with pytest.raises(ValueError, match="ADMIN_PASSWORD contains a weak example/default"):
+        Settings.from_env()
+
+
 def test_provider_keys_do_not_use_local_secret_length_rules(monkeypatch):
     monkeypatch.setenv("UNIT_TEST_MODE", "false")
     monkeypatch.setenv("ADMIN_USERNAME", "admin")

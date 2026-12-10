@@ -18,8 +18,9 @@ Serial flasher. The backend runs in simulation mode until an ESP32 is online.
 
 1. Copy `server/docker/.env.example` to `server/docker/.env`. Replace the
    example admin password, session secret, ESP32 API key, and MCP client API
-   key with unique values (the signing secret and API keys must be at least 32
-   characters); production startup rejects missing, short, or example secrets.
+   key with unique values (the session secret and API keys must be at least 32
+   characters); production startup rejects missing or example secrets, and
+   rejects short session secrets and API keys.
    Set `ADMIN_COOKIE_SECURE=true` when serving over HTTPS. Add
    the exact deployed web origin to `CORS_ALLOWED_ORIGINS` when hosting the
    wrapper separately.
