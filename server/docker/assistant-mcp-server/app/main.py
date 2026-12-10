@@ -1,6 +1,7 @@
 import asyncio
 import hmac
 import json
+import os
 import time
 from pathlib import Path
 from typing import Any, Literal
@@ -32,6 +33,9 @@ from .router import BrainRouter
 from .security import redact_secrets
 
 settings = Settings.from_env()
+MAX_STT_AUDIO_BYTES = int(os.getenv("WHISPER_MAX_AUDIO_BYTES", str(25 * 1024 * 1024)))
+if MAX_STT_AUDIO_BYTES < 1:
+    raise ValueError("WHISPER_MAX_AUDIO_BYTES must be positive")
 runtime.tts_language = settings.tts_language
 runtime.tts_gender = settings.tts_gender
 tools = ToolHandlers(settings, runtime)
@@ -48,6 +52,36 @@ app.add_middleware(
     ],
     expose_headers=["X-Voice-Id", "X-Voice-Fallback"],
 )
+
+
+async def _read_limited_audio(request: Request) -> bytes:
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            declared_length = int(content_length)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Invalid Content-Length header") from exc
+        if declared_length < 0:
+            raise HTTPException(status_code=400, detail="Invalid Content-Length header")
+        if declared_length > MAX_STT_AUDIO_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Audio exceeds {MAX_STT_AUDIO_BYTES} byte limit",
+            )
+
+    chunks = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > MAX_STT_AUDIO_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Audio exceeds {MAX_STT_AUDIO_BYTES} byte limit",
+            )
+        chunks.append(chunk)
+    if not total:
+        raise HTTPException(status_code=400, detail="Audio body is empty")
+    return b"".join(chunks)
 CONTAINER_WEB_DIR = Path("/app/web/mcp-wrapper")
 if CONTAINER_WEB_DIR.is_dir():
     WEB_DIR = CONTAINER_WEB_DIR
@@ -579,9 +613,7 @@ async def events(websocket: WebSocket):
 
 @app.post("/api/audio/stt/raw")
 async def transcribe_audio(request: Request, _: str = Depends(any_client_required)):
-    audio = await request.body()
-    if not audio:
-        raise HTTPException(status_code=400, detail="Audio body is empty")
+    audio = await _read_limited_audio(request)
     try:
         async with httpx.AsyncClient(timeout=180) as client:
             response = await client.post(

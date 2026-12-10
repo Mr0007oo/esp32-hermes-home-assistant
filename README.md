@@ -51,11 +51,13 @@ The MCP transport and REST tool calls require `MCP_CLIENT_API_KEY`; send it as
 `X-MCP-Client-Key` or a Bearer token. The wrapper uses the authenticated REST
 API, which avoids requiring browser-side MCP transport support. Faster Whisper
 downloads its selected model on first transcription.
-Kokoro requires local ONNX/voice files or configured `KOKORO_MODEL_URL` and
-`KOKORO_VOICES_URL` download links; missing assets produce a clear service
-error rather than a silent substitute. TTS voice IDs are preferences, not
-promises: the service checks the selected ONNX pack and uses a compatible
-fallback voice when necessary.
+Kokoro downloads the official v1.1 release assets on first synthesis by
+default: the 325.5 MB ONNX model and 28.2 MB voice pack. Set
+`KOKORO_MODEL_URL`/`KOKORO_VOICES_URL` to alternate sources, or clear them to
+require local assets. First TTS use therefore includes a model download and
+initialization delay. TTS voice IDs are preferences, not promises: the service
+checks the selected ONNX pack and uses a compatible fallback voice when
+necessary.
 
 ## Voice and assistant configuration
 
@@ -70,6 +72,32 @@ posted to `/api/hermes/task` for browser/device streaming;
 `/api/hermes/event` forwards progress to the configured Hermes `/api/events`
 endpoint before broadcasting it locally. Authenticate Hermes agent hooks with
 `HERMES_API_KEY`.
+
+For OpenAI-compatible providers, set `OPENAI_BASE_URL` to the API base, with or
+without its version path (for example, `https://provider.example/v1`). The
+assistant appends `/chat/completions`; it does not add another `/v1`. Provider
+API keys are passed through as Bearer tokens without an assumed minimum length
+or provider-specific format. Local dashboard/device/MCP secrets still require
+at least 32 characters. STT accepts up to `WHISPER_MAX_AUDIO_BYTES` per audio
+request (25 MiB by default) and reports a 504 after
+`WHISPER_REQUEST_TIMEOUT_SECONDS` (120 seconds by default); `/health` reports
+model readiness separately from service liveness.
+
+Real speech-service integration tests can be run with
+`RUN_REAL_SPEECH_INTEGRATION=1 python -m pytest -q tests/integration/test_speech_models.py`.
+They download the pinned Kokoro and Faster-Whisper models, synthesize a spoken
+fixture, and verify WAV, repeated transcription, and browser-compatible WebM
+audio. For the complete browser microphone-to-playback run, also set
+`RUN_REAL_VOICE_PIPELINE=1` and include
+`tests/integration/test_voice_pipeline.py`; it uses a local OpenAI-compatible
+mock and does not require provider credentials. The separate optional live
+provider smoke test reads `LIVE_OPENAI_BASE_URL`, `LIVE_OPENAI_API_KEY`, and
+`LIVE_OPENAI_MODEL` and never runs tools. The CI workflow keeps model-backed
+tests and live-provider credentials separate from fast unit tests.
+
+Engineering evidence and remaining release blockers are recorded in
+[`PROJECT_STATUS.md`](./PROJECT_STATUS.md), [`ENGINEERING_LOG.md`](./ENGINEERING_LOG.md),
+and [`docs/engineering/`](./docs/engineering/).
 
 ## Authentication, approvals, and device identity
 

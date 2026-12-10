@@ -3,6 +3,7 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from app.main import app, runtime, settings
+from app import main as main_module
 from app.capabilities import build_manifest, system_prompt
 from dataclasses import replace
 
@@ -44,6 +45,24 @@ def test_invalid_tool_input_is_reported(admin_client):
         "/api/tools/set_tts_language", json={"arguments": {"language": "en-US", "gender": "other"}}
     )
     assert response.status_code == 422
+
+
+def test_stt_proxy_rejects_oversized_and_empty_audio(admin_client, monkeypatch):
+    monkeypatch.setattr(main_module, "MAX_STT_AUDIO_BYTES", 4)
+
+    oversized = admin_client.post(
+        "/api/audio/stt/raw",
+        content=b"12345",
+        headers={"Content-Type": "audio/wav"},
+    )
+    empty = admin_client.post(
+        "/api/audio/stt/raw",
+        content=b"",
+        headers={"Content-Type": "audio/wav"},
+    )
+
+    assert oversized.status_code == 413
+    assert empty.status_code == 400
 
 
 def test_hermes_task_update_includes_timestamp_for_live_clients(admin_client):

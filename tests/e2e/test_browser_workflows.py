@@ -1,5 +1,6 @@
 import math
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -22,6 +23,9 @@ except ImportError:
 ROOT = Path(__file__).resolve().parents[2]
 APP_DIR = ROOT / "server/docker/assistant-mcp-server"
 WRAPPER_DIR = ROOT / "web/mcp-wrapper"
+ARTIFACT_DIR = Path(
+    os.getenv("PLAYWRIGHT_ARTIFACTS_DIR", str(Path(os.getenv("TMPDIR", "/tmp")) / "hermes-playwright-artifacts"))
+)
 ADMIN_USERNAME = "e2e-admin"
 ADMIN_PASSWORD = "e2e-local-admin-password"
 MCP_CLIENT_API_KEY = "e2e-mcp-client-api-key-at-least-32-characters"
@@ -143,12 +147,28 @@ def browser() -> Browser:
 
 
 @pytest.fixture
-def page(browser: Browser, web_services) -> Page:
+def page(browser: Browser, web_services, request) -> Page:
     context = browser.new_context()
     context.grant_permissions(["microphone"], origin=web_services["wrapper_url"])
+    context.tracing.start(screenshots=True, snapshots=True, sources=True)
     browser_page = context.new_page()
-    yield browser_page
-    context.close()
+    try:
+        yield browser_page
+    finally:
+        ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
+        name = re.sub(r"[^a-zA-Z0-9_.-]+", "-", request.node.name)
+        report = getattr(request.node, "rep_call", None)
+        if report is not None and report.failed:
+            browser_page.screenshot(
+                path=str(ARTIFACT_DIR / f"failure-{name}.png"), full_page=True
+            )
+        context.tracing.stop(path=str(ARTIFACT_DIR / f"{name}.zip"))
+        context.close()
+
+
+def save_screenshot(page: Page, name: str) -> None:
+    ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
+    page.screenshot(path=str(ARTIFACT_DIR / f"{name}.png"), full_page=True)
 
 
 def cors_headers(wrapper_url: str, extra: dict[str, str] | None = None) -> dict[str, str]:
@@ -212,6 +232,7 @@ def _test_wav() -> bytes:
 def test_login_branding_and_unauthenticated_api_rejection(page, web_services):
     page.goto(web_services["wrapper_url"])
     expect(page.locator("#loginScreen")).to_be_visible()
+    save_screenshot(page, "login-screen")
     assert page.request.get(f"{web_services['api_url']}/api/status").status == 401
     assert page.request.post(
         f"{web_services['api_url']}/api/devices/reattach"
@@ -229,6 +250,7 @@ def test_login_branding_and_unauthenticated_api_rejection(page, web_services):
     expect(page.locator("#identity")).to_contain_text(CREATOR_DETAILS)
     expect(page.locator("#identity")).to_contain_text("OFFLINE / SIMULATION MODE")
     assert "ESP32 Hermes Home Assistant" not in page.locator("body").inner_text()
+    save_screenshot(page, "desktop-dashboard")
 
     session_cookies = page.context.cookies(web_services["api_url"])
     session_cookie = next(item for item in session_cookies if item["name"] == "hermes_admin_session")
@@ -236,6 +258,18 @@ def test_login_branding_and_unauthenticated_api_rejection(page, web_services):
     capabilities = page.request.get(f"{web_services['api_url']}/api/capabilities").json()
     assert capabilities["brain_mode"] == "simulation"
     assert capabilities["esp32"]["simulation"] is True
+
+
+def test_invalid_login_shows_accessible_error(page, web_services):
+    page.goto(web_services["wrapper_url"])
+    page.locator("#apiBase").fill(web_services["api_url"])
+    page.locator("#username").fill(ADMIN_USERNAME)
+    page.locator("#password").fill("incorrect-test-password")
+    page.get_by_role("button", name="Secure Login").click()
+
+    expect(page.locator("#loginError")).to_contain_text("Invalid username or password")
+    expect(page.locator("#loginScreen")).to_be_visible()
+    save_screenshot(page, "invalid-login-state")
 
 
 @pytest.mark.parametrize(
@@ -330,6 +364,7 @@ def test_browser_voice_text_and_curated_voice_fallback(page, web_services):
     selected_voice = page.request.get(f"{api_url}/api/voice")
     assert selected_voice.status == 200
     assert selected_voice.json() == {"language": "ja", "gender": "male"}
+    save_screenshot(page, "voice-console")
 
     page.get_by_role("button", name="Toggle Mic").click()
     expect(page.locator("#micStatus")).to_have_text("RECORDING")
@@ -363,6 +398,7 @@ def test_named_pca_devices_reattach_and_approval_actions(page, web_services):
     expect(page.locator("#deviceList")).to_contain_text("GPIO 21")
     expect(page.locator("#deviceList")).to_contain_text("I2C GPIO 21/22")
     expect(page.locator("#deviceList")).to_contain_text("E2E Entry Door")
+    save_screenshot(page, "device-management")
 
     door = page.locator("#deviceList section").filter(has_text="E2E Entry Door")
     door.get_by_role("button", name="OPEN").click()
@@ -395,6 +431,7 @@ def test_named_pca_devices_reattach_and_approval_actions(page, web_services):
     )
     expect(rejection).to_be_visible()
     expect(rejection).to_contain_text("Browser E2E rejection workflow")
+    save_screenshot(page, "approval-interface")
     rejection.get_by_role("button", name="REJECT").click()
     expect(rejection).to_be_hidden()
 
@@ -442,3 +479,15 @@ def test_jarvis_animation_requires_live_dashboard_presence(page, web_services):
         "jarvis-ring active", timeout=5000
     )
     expect(page.locator("#speakingState")).to_have_text("VOICE STANDBY")
+
+
+def test_mobile_dashboard_is_responsive(page, web_services):
+    page.set_viewport_size({"width": 390, "height": 844})
+    authenticate(page, web_services)
+    expect(page.locator("#app")).to_be_visible()
+    assert page.evaluate(
+        "document.documentElement.scrollWidth <= window.innerWidth + 1"
+    )
+    expect(page.locator("#deviceList")).to_be_visible()
+    expect(page.locator("#voiceInfo")).to_be_visible()
+    save_screenshot(page, "mobile-dashboard")
