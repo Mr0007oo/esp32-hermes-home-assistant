@@ -9,8 +9,6 @@ _SECRET_FIELDS = {
     "adminsessionsecret",
     "esp32apikey",
     "mcpclientapikey",
-    "hermesapikey",
-    "openaiapikey",
     "apikey",
     "authorization",
     "token",
@@ -27,8 +25,7 @@ def redact_secrets(value: Any, settings: Settings) -> Any:
             settings.admin_session_secret,
             settings.esp32_api_key,
             settings.mcp_client_api_key,
-            settings.hermes_api_key,
-            settings.openai_api_key,
+            settings.agent_zero_api_key,
         )
         if secret
     )

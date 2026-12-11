@@ -1,7 +1,7 @@
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
-from app.capabilities import HERMES_CAPABILITIES, OPENAI_CAPABILITIES, build_manifest, system_prompt
+from app.capabilities import AGENT_ZERO_CAPABILITIES, build_manifest, system_prompt
 from app.config import Settings
 from app.state import RuntimeState
 
@@ -11,20 +11,12 @@ def settings(**overrides):
     return replace(base, **overrides)
 
 
-def test_hermes_manifest_exposes_hermes_only_capabilities():
-    config = settings(hermes_base_url="http://hermes", hermes_api_key="secret")
+def test_agent_zero_manifest_exposes_agent_capabilities():
+    config = settings(agent_zero_base_url="http://agent-zero", agent_zero_api_key="secret")
     manifest = build_manifest(config, RuntimeState())
-    assert manifest["brain_mode"] == "hermes"
-    assert manifest["allowed_capabilities"] == HERMES_CAPABILITIES
+    assert manifest["brain_mode"] == "agent_zero"
+    assert manifest["allowed_capabilities"] == AGENT_ZERO_CAPABILITIES
     assert "web page browsing" in manifest["allowed_capabilities"]
-
-
-def test_openai_manifest_excludes_agent_browsing_capabilities():
-    config = settings(openai_base_url="http://llm", openai_api_key="key", openai_model="model")
-    manifest = build_manifest(config, RuntimeState())
-    assert manifest["brain_mode"] == "openai_compatible"
-    assert manifest["allowed_capabilities"] == OPENAI_CAPABILITIES
-    assert "web page browsing" not in manifest["allowed_capabilities"]
 
 
 def test_connection_heartbeat_expires_and_is_injected_into_prompt():

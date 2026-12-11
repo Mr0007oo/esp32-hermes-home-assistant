@@ -15,11 +15,6 @@ class Settings:
     device_id: str
     heartbeat_timeout: int
     simulation: bool
-    openai_base_url: str
-    openai_api_key: str
-    openai_model: str
-    hermes_base_url: str
-    hermes_api_key: str
     whisper_base_url: str
     kokoro_base_url: str
     tts_language: str
@@ -34,12 +29,21 @@ class Settings:
     approval_timeout_sec: int
     cors_allowed_origins: tuple[str, ...]
     unit_test_mode: bool
+    agent_zero_base_url: str
+    agent_zero_api_key: str
+    agent_zero_api_path: str
+    agent_zero_timeout_sec: int
+    home_assistant_base_url: str
+    home_assistant_token: str
+    home_assistant_timeout_sec: int
+    home_assistant_verify_attempts: int
+    searxng_base_url: str
 
     @classmethod
     def from_env(cls) -> "Settings":
         settings = cls(
             dashboard_title=os.getenv("DASHBOARD_TITLE", "Smart Home Command Center"),
-            assistant_name=os.getenv("ASSISTANT_NAME", "Hermes Home Assistant"),
+            assistant_name=os.getenv("ASSISTANT_NAME", "ESP32 Home Assistant"),
             agent_persona_name=os.getenv("AGENT_PERSONA_NAME", "JARVIS"),
             agent_persona_prompt=os.getenv(
                 "AGENT_PERSONA_PROMPT",
@@ -55,11 +59,6 @@ class Settings:
             device_id=os.getenv("DEVICE_ID", "esp32-home-1"),
             heartbeat_timeout=max(1, int(os.getenv("ESP32_HEARTBEAT_TIMEOUT_SECONDS", "45"))),
             simulation=os.getenv("ESP32_SIMULATION", "true").lower() in {"1", "true", "yes"},
-            openai_base_url=os.getenv("OPENAI_BASE_URL", "").rstrip("/"),
-            openai_api_key=os.getenv("OPENAI_API_KEY", ""),
-            openai_model=os.getenv("OPENAI_MODEL", ""),
-            hermes_base_url=os.getenv("HERMES_BASE_URL", "").rstrip("/"),
-            hermes_api_key=os.getenv("HERMES_API_KEY", ""),
             whisper_base_url=os.getenv("WHISPER_BASE_URL", "http://127.0.0.1:8001").rstrip("/"),
             kokoro_base_url=os.getenv("KOKORO_BASE_URL", "http://127.0.0.1:8002").rstrip("/"),
             tts_language=os.getenv("TTS_LANGUAGE", "en-US"),
@@ -86,9 +85,32 @@ class Settings:
                 if origin.strip()
             ),
             unit_test_mode=os.getenv("UNIT_TEST_MODE", "false").lower() in {"1", "true", "yes"},
+            agent_zero_base_url=os.getenv("AGENT_ZERO_BASE_URL", "").rstrip("/"),
+            agent_zero_api_key=(
+                cls._read_secret_file(os.getenv("AGENT_ZERO_API_KEY_FILE", ""))
+                if os.getenv("AGENT_ZERO_API_KEY_FILE")
+                else os.getenv("AGENT_ZERO_API_KEY", "")
+            ),
+            agent_zero_api_path=os.getenv("AGENT_ZERO_API_PATH", "/api/api_message"),
+            agent_zero_timeout_sec=max(1, int(os.getenv("AGENT_ZERO_TIMEOUT_SECONDS", "300"))),
+            home_assistant_base_url=os.getenv("HOME_ASSISTANT_BASE_URL", "").rstrip("/"),
+            home_assistant_token=os.getenv("HOME_ASSISTANT_TOKEN", ""),
+            home_assistant_timeout_sec=max(1, int(os.getenv("HOME_ASSISTANT_TIMEOUT_SECONDS", "20"))),
+            home_assistant_verify_attempts=max(1, int(os.getenv("HOME_ASSISTANT_VERIFY_ATTEMPTS", "5"))),
+            searxng_base_url=os.getenv("SEARXNG_BASE_URL", "").rstrip("/"),
         )
         settings.validate_secrets()
         return settings
+
+    @staticmethod
+    def _read_secret_file(path: str) -> str:
+        if not path:
+            return ""
+        try:
+            with open(path, "r", encoding="utf-8") as secret_file:
+                return secret_file.read().strip()
+        except OSError:
+            return ""
 
     def validate_secrets(self) -> None:
         if self.unit_test_mode:
@@ -113,20 +135,8 @@ class Settings:
                 raise ValueError(f"{name} contains a weak example/default value")
 
     @property
-    def hermes_configured(self) -> bool:
-        return bool(self.hermes_base_url and self.hermes_api_key)
-
-    @property
-    def openai_configured(self) -> bool:
-        return bool(self.openai_base_url and self.openai_api_key and self.openai_model)
-
-    @property
     def brain_mode(self) -> str:
-        if self.hermes_configured:
-            return "hermes"
-        if self.openai_configured:
-            return "openai_compatible"
-        return "simulation"
+        return "agent_zero" if self.agent_zero_base_url and self.agent_zero_api_key else "simulation"
 
     @property
     def admin_auth_configured(self) -> bool:

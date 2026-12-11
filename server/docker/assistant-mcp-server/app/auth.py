@@ -9,7 +9,7 @@ from fastapi import HTTPException, Request, WebSocket
 
 from .config import Settings
 
-SESSION_COOKIE = "hermes_admin_session"
+SESSION_COOKIE = "assistant_admin_session"
 SESSION_TTL_SECONDS = 8 * 60 * 60
 
 

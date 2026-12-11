@@ -1,5 +1,6 @@
 import asyncio
 import os
+import re
 import shutil
 import tempfile
 import threading
@@ -40,6 +41,12 @@ class Synthesis(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
     language: str | None = None
     gender: str | None = None
+    speed: float = Field(default=1.0, ge=0.5, le=2.0)
+
+
+def split_sentences(text: str) -> list[str]:
+    chunks = re.split(r"(?<=[.!?。！？])\s+", text.strip())
+    return [chunk.strip() for chunk in chunks if chunk.strip()]
 
 
 def download_asset(url: str, path: Path) -> None:
@@ -160,7 +167,13 @@ async def synthesize(request: Synthesis):
         except ValueError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
         samples, sample_rate = await asyncio.wait_for(
-            asyncio.to_thread(instance.create, request.text, voice=voice, lang=lang),
+            asyncio.to_thread(
+                instance.create,
+                request.text,
+                voice=voice,
+                lang=lang,
+                speed=request.speed,
+            ),
             timeout=SYNTHESIS_TIMEOUT_SECONDS,
         )
         from io import BytesIO

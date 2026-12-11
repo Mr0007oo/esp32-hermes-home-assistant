@@ -19,7 +19,7 @@
       shared ground and flyback protection where required; never power it from
       an ESP32 GPIO.
 - [ ] Check the 3.3 V supply budget and common ground for I2S devices.
-- [ ] Flash, inspect serial boot logs, and verify fallback `Hermes-Setup` AP.
+- [ ] Flash, inspect serial boot logs, and verify fallback `Assistant-Setup` AP.
 - [ ] Scan Wi-Fi, save credentials, reboot, and verify NVS auto-connect.
 - [ ] Store the same `ESP32_API_KEY` and `DEVICE_ID` as the backend; verify
       heartbeat requests include both headers and missing/incorrect keys fail.
@@ -28,7 +28,7 @@
 - [ ] Verify microphone capture/STT upload and speaker playback with the
       configured backend and loaded speech models.
 - [ ] Confirm periodic heartbeat, capability `connected` status, browser
-      WebSocket updates, active Hermes task text, and TTS language/gender.
+      WebSocket updates, Agent Zero task events, and TTS language/gender.
 - [ ] Open and close both dashboards during TTS playback; the JARVIS animation
       must only be active while at least one visible dashboard is present.
 - [ ] From both dashboards, inspect a pending approval's exact command/context;

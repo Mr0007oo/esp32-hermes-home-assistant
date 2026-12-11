@@ -184,7 +184,7 @@ def test_first_and_repeated_transcription_report_ready_model(client, monkeypatch
         def transcribe(self, path, beam_size):
             self.calls += 1
             return (
-                iter([types.SimpleNamespace(text=" Hello Hermes ")]),
+                iter([types.SimpleNamespace(text=" Hello Assistant ")]),
                 types.SimpleNamespace(language="en", language_probability=0.99),
             )
 
@@ -199,7 +199,7 @@ def test_first_and_repeated_transcription_report_ready_model(client, monkeypatch
         )
         assert response.status_code == 200
         assert response.json() == {
-            "text": "Hello Hermes",
+            "text": "Hello Assistant",
             "language": "en",
             "language_probability": 0.99,
         }

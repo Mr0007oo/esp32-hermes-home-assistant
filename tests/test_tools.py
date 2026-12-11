@@ -23,7 +23,8 @@ def test_simulated_device_tools_share_state():
     assert status["fan_on"] is True
     assert {tool["name"] for tool in TOOLS} == {
         "read_ultrasonic", "set_led", "set_fan", "get_status", "list_devices",
-        "control_device", "set_tts_language"
+        "control_device", "set_tts_language", "ha_list_entities",
+        "ha_get_state", "ha_control",
     }
 
 

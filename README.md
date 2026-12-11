@@ -1,4 +1,4 @@
-# ESP32 Hermes Home Assistant
+# ESP32 Home Assistant
 
 A modular school smart-home voice assistant starter monorepo. It combines ESP32
 sensor/actuator firmware, one combined container running Faster-Whisper,
@@ -24,9 +24,7 @@ Serial flasher. The backend runs in simulation mode until an ESP32 is online.
    Set `ADMIN_COOKIE_SECURE=true` when serving over HTTPS. Add
    the exact deployed web origin to `CORS_ALLOWED_ORIGINS` when hosting the
    wrapper separately.
-2. Ensure the shared network exists:
-   `docker network inspect freellm_0007-network >/dev/null 2>&1 || docker network create freellm_0007-network`.
-   From `server/docker/`, run `docker compose up --build` to build locally, or
+2. From `server/docker/`, run `docker compose up --build` to build locally, or
    `docker compose up -d` to use the configured versioned/published image.
 3. Open `http://localhost:8000/docs` for the assistant API,
    `http://localhost:8000/` for the dashboard, and
@@ -61,24 +59,16 @@ necessary.
 
 ## Voice and assistant configuration
 
-See `server/docker/.env.example` for every variable and mode selection. Hermes
-is considered configured only when both `HERMES_BASE_URL` and `HERMES_API_KEY`
-are set; it takes precedence over OpenAI-compatible mode. Set `ESP32_BASE_URL`
-to the device's address, and set the firmware's `BACKEND_URL` constant to the
+See `server/docker/.env.example` for every variable and mode selection. Agent
+Zero is the sole general-purpose agent engine and is configured with
+`AGENT_ZERO_BASE_URL` and `AGENT_ZERO_API_KEY`. Set `ESP32_BASE_URL` to the
+device's address, and set the firmware's `BACKEND_URL` constant to the
 assistant host reachable from the ESP32. `WHISPER_BASE_URL` and
 `KOKORO_BASE_URL` default to the combined container's loopback services; change
-them only when overriding that topology. Hermes task progress may be
-posted to `/api/hermes/task` for browser/device streaming;
-`/api/hermes/event` forwards progress to the configured Hermes `/api/events`
-endpoint before broadcasting it locally. Authenticate Hermes agent hooks with
-`HERMES_API_KEY`.
-
-For OpenAI-compatible providers, set `OPENAI_BASE_URL` to the API base, with or
-without its version path (for example, `https://provider.example/v1`). The
-assistant appends `/chat/completions`; it does not add another `/v1`. Provider
-API keys are passed through as Bearer tokens without an assumed minimum length
-or provider-specific format. Local dashboard/device/MCP secrets still require
-at least 32 characters. STT accepts up to `WHISPER_MAX_AUDIO_BYTES` per audio
+them only when overriding that topology. Agent Zero task progress is exposed
+through `/api/agent-zero/*` and the authenticated activity WebSocket. Local
+dashboard/device/MCP secrets still require at least 32 characters. STT accepts
+up to `WHISPER_MAX_AUDIO_BYTES` per audio
 request (25 MiB by default) and reports a 504 after
 `WHISPER_REQUEST_TIMEOUT_SECONDS` (120 seconds by default); `/health` reports
 model readiness separately from service liveness.
@@ -89,11 +79,9 @@ They download the pinned Kokoro and Faster-Whisper models, synthesize a spoken
 fixture, and verify WAV, repeated transcription, and browser-compatible WebM
 audio. For the complete browser microphone-to-playback run, also set
 `RUN_REAL_VOICE_PIPELINE=1` and include
-`tests/integration/test_voice_pipeline.py`; it uses a local OpenAI-compatible
-mock and does not require provider credentials. The separate optional live
-provider smoke test reads `LIVE_OPENAI_BASE_URL`, `LIVE_OPENAI_API_KEY`, and
-`LIVE_OPENAI_MODEL` and never runs tools. The CI workflow keeps model-backed
-tests and live-provider credentials separate from fast unit tests.
+`tests/integration/test_voice_pipeline.py`; it does not require Agent Zero
+credentials and exercises the local lightweight response path. Live Agent Zero
+validation is covered separately by the opt-in Agent Zero integration tests.
 
 Engineering evidence and remaining release blockers are recorded in
 [`PROJECT_STATUS.md`](./PROJECT_STATUS.md), [`ENGINEERING_LOG.md`](./ENGINEERING_LOG.md),
@@ -113,13 +101,12 @@ and [`docs/engineering/`](./docs/engineering/).
   the exact command/context and can approve or reject it. Entries time out
   after `APPROVAL_TIMEOUT_SEC`; a hardware action runs only after approval.
 - `GET /api/approvals/pending` and `POST /api/approvals/{id}/resolve` accept
-  either the admin session or ESP32 API key. Hermes hooks can create approval
-  requests with its configured bearer key; decisions are forwarded to
-  `POST {HERMES_BASE_URL}/api/approvals/{id}/resolve`.
+  either the admin session or ESP32 API key. Agent Zero and Home Assistant
+  remain independent of the approval queue.
 - `GET /api/capabilities` provides the live identity/capability manifest.
-  OpenAI-compatible mode explicitly reports browsing/computer-use tools as
-  inactive; hardware status distinguishes online devices from offline
-  simulation, while browser microphone/speaker testing remains available.
+  Agent Zero capability status and hardware state distinguish online devices
+  from offline simulation, while browser microphone/speaker testing remains
+  available.
 - The browser voice console records via Web Audio/MediaRecorder, submits audio
   to Faster-Whisper, and plays Kokoro TTS replies. Spoken requests such as
   “Switch to Hindi,” “Use male voice,” and “Speak in Japanese” update the
@@ -128,8 +115,8 @@ and [`docs/engineering/`](./docs/engineering/).
 
 ## Firmware and flashing
 
-The onboard portal starts as `Hermes-Setup` when stored Wi-Fi credentials are
-missing or fail (AP password: `hermes1234`). Connect to the AP and visit
+The onboard portal starts as `Assistant-Setup` when stored Wi-Fi credentials
+are missing or fail (AP password: `assistant1234`). Connect to the AP and visit
 `http://192.168.4.1/` to scan and save a network, device ID, and the same
 `ESP32_API_KEY` configured by the backend. The API key is stored in NVS and is
 not displayed in status output. Device controls, live status, and pending

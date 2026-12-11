@@ -12,6 +12,7 @@ let audioContext;
 let analyser;
 let animationFrame;
 let holdToTalkActive = false;
+const routeNames = new Set(["home", "devices", "connect", "flasher", "secrets"]);
 const dashboardId = sessionStorage.getItem("dashboard-id") || crypto.randomUUID();
 sessionStorage.setItem("dashboard-id", dashboardId);
 
@@ -39,6 +40,32 @@ function escapeHtml(text) {
 function setAuthenticated(authenticated) {
   $("#loginScreen").hidden = authenticated;
   $("#app").hidden = !authenticated;
+}
+
+function currentRoute() {
+  const route = window.location.pathname.replace(/^\/+|\/+$/g, "");
+  if (!route) return "root";
+  return routeNames.has(route) ? route : "home";
+}
+
+function applyRoute(route = currentRoute()) {
+  document.querySelectorAll("[data-dashboard-view]").forEach(section => {
+    section.hidden = route !== "root" && section.dataset.dashboardView !== route;
+  });
+  document.querySelectorAll("[data-route-link]").forEach(link => {
+    const active = link.dataset.routeLink === route;
+    link.setAttribute("aria-current", active ? "page" : "false");
+  });
+  const title = route === "root" ? "Console" : `${route[0].toUpperCase()}${route.slice(1)}`;
+  document.title = `${title} // ${$("#brandTitle").textContent || "Assistant"}`;
+}
+
+async function navigateRoute(event) {
+  event.preventDefault();
+  const route = event.currentTarget.dataset.routeLink;
+  history.pushState({}, "", `/${route}`);
+  applyRoute(route);
+  if (route === "connect" || route === "secrets") await loadConfigurationStatus();
 }
 
 async function checkSession() {
@@ -70,7 +97,7 @@ async function connect() {
     Last heartbeat: ${escapeHtml(device.last_heartbeat || "none")}</p>
     <b>Allowed capabilities</b><ul>${capabilities.allowed_capabilities.map(item => `<li>${escapeHtml(item)}</li>`).join("")}</ul>
     ${capabilities.inactive_capabilities.length ? `<p class="muted">Inactive: ${capabilities.inactive_capabilities.map(escapeHtml).join(", ")}</p>` : ""}`;
-  $("#brain").textContent = `Brain: ${capabilities.brain_mode} | Hermes: ${capabilities.integrations.hermes_configured ? "configured" : "off"} | OpenAI-compatible: ${capabilities.integrations.openai_compatible_configured ? "configured" : "off"}`;
+  $("#brain").textContent = `Engine: ${capabilities.brain_mode} | Agent Zero: ${capabilities.integrations.agent_zero_configured ? "configured" : "off"}`;
   $("#connection").textContent = `ADMIN SESSION // ESP32 ${device.connected ? "ONLINE" : "SIMULATION"}`;
   $("#language").value = voice.language;
   voiceGender = voice.gender;
@@ -102,9 +129,52 @@ async function connect() {
   updateHardware(status.device_status || {});
   renderSpeaking(status.speaking);
   await Promise.all([loadDevices(), loadApprovals()]);
+  await loadConfigurationStatus();
+  applyRoute();
   openEventSocket();
   await refreshStatus();
   await updateDashboardPresence(true);
+}
+
+function statusCard(label, state, detail) {
+  const card = document.createElement("section");
+  card.innerHTML = `<b>${escapeHtml(label)}</b><p class="badge ${state ? "" : "offline"}">${state ? "CONFIGURED / AVAILABLE" : "UNAVAILABLE / UNCONFIGURED"}</p><p class="muted">${escapeHtml(detail)}</p>`;
+  return card;
+}
+
+async function loadConfigurationStatus() {
+  try {
+    const [configuration, agentHealth, homeHealth] = await Promise.all([
+      api("/api/configuration/status"),
+      api("/api/agent-zero/health"),
+      api("/api/home-assistant/health"),
+    ]);
+    const connectionRoot = $("#connectionStatus");
+    if (connectionRoot) {
+      connectionRoot.replaceChildren(
+        statusCard("Agent Zero", agentHealth.available, agentHealth.available ? "Health check succeeded." : "Configure and start Agent Zero."),
+        statusCard("Home Assistant", homeHealth.available, homeHealth.available ? "Health check succeeded." : "Configure and start Home Assistant."),
+        statusCard("ESP32", configuration.esp32.base_url_configured && configuration.esp32.api_key_configured, configuration.esp32.simulation ? "Simulation mode is enabled." : "Waiting for device heartbeat."),
+        statusCard("Voice services", configuration.voice.whisper_url_configured && configuration.voice.kokoro_url_configured, "Backend-owned STT/TTS endpoints; live model readiness is reported by the services."),
+      );
+      $("#connectionGuidance").textContent = configuration.agent_zero.configured && configuration.home_assistant.configured
+        ? "Both integrations are configured; availability is determined by their health checks."
+        : "One or more integrations are not configured. No credentials are shown in this page.";
+    }
+    const secretRoot = $("#secretStatus");
+    if (secretRoot) {
+      const entries = [
+        ["Admin authentication", configuration.admin_authentication],
+        ["Agent Zero API key", configuration.agent_zero.api_key_configured],
+        ["Home Assistant token", configuration.home_assistant.token_configured],
+        ["ESP32 API key", configuration.esp32.api_key_configured],
+      ];
+      secretRoot.replaceChildren(...entries.map(([label, configured]) => statusCard(label, configured, configured ? "Configured; value hidden." : "Missing from local environment.")));
+    }
+  } catch (error) {
+    $("#connectionStatus")?.replaceChildren(statusCard("Configuration status", false, error.message));
+    if ($("#secretStatus")) $("#secretStatus").textContent = `Configuration status unavailable: ${error.message}`;
+  }
 }
 
 function openEventSocket() {
@@ -116,7 +186,8 @@ function openEventSocket() {
     const event = JSON.parse(data);
     appendEvent(event);
     if (event.type === "snapshot" && event.task) showTask(event.task);
-    if (event.type === "hermes_task") showTask(event.task, event.timestamp);
+    if (event.type === "agent_zero_task") showTask(event.task, event.timestamp);
+    if (event.type === "agent_zero_task") showTask(event.task, event.timestamp);
     if (event.type === "device_status") updateHardware(event.status || {});
     if (event.type === "speaking_state") renderSpeaking(event);
     if (event.type.startsWith("approval_")) loadApprovals().catch(showError);
@@ -136,7 +207,13 @@ function appendEvent(event) {
 
 function showTask(task, timestamp) {
   const time = timestamp || task.timestamp || "—";
-  $("#task").textContent = `TASK: ${task.current_task || task.task || task.name || "Active"}\nSTEP: ${task.current_step || task.step || "—"}\nTIME: ${time}\n\n${JSON.stringify(task, null, 2)}`;
+  const sources = Array.isArray(task.source_urls) && task.source_urls.length
+    ? `\nSOURCES:\n${task.source_urls.join("\n")}\n`
+    : "";
+  const artifacts = Array.isArray(task.artifacts) && task.artifacts.length
+    ? `\nARTIFACTS:\n${task.artifacts.map(item => item.url || item.path || item.name || JSON.stringify(item)).join("\n")}\n`
+    : "";
+  $("#task").textContent = `TASK: ${task.current_task || task.task || task.name || "Active"}\nSTATUS: ${task.status || "active"}\nSTEP: ${task.current_step || task.step || "—"}\nTIME: ${time}${sources}${artifacts}\n${JSON.stringify(task, null, 2)}`;
 }
 
 function renderSpeaking(state = {}) {
@@ -266,6 +343,52 @@ async function loadDevices() {
     }
     return card;
   }));
+  await loadHomeAssistantEntities();
+}
+
+async function loadHomeAssistantEntities() {
+  const root = $("#homeAssistantDevices");
+  try {
+    const response = await api("/api/home-assistant/entities");
+    const entities = response.entities || [];
+    root.replaceChildren(...entities.map(entity => {
+      const card = document.createElement("section");
+      const title = document.createElement("b");
+      title.textContent = entity.friendly_name || entity.entity_id;
+      const details = document.createElement("p");
+      details.className = "status";
+      details.textContent = `${entity.entity_id} // ${entity.domain} // ${entity.state} // ${
+        entity.available ? "AVAILABLE" : "UNAVAILABLE"
+      }`;
+      const updated = document.createElement("p");
+      updated.className = "muted";
+      updated.textContent = `Updated: ${entity.last_updated || "unknown"}`;
+      card.append(title, details, updated);
+      if (["light", "switch", "fan", "input_boolean"].includes(entity.domain)) {
+        for (const service of ["turn_on", "turn_off"]) {
+          const button = document.createElement("button");
+          button.textContent = service.replace("turn_", "").toUpperCase();
+          button.addEventListener("click", () => controlHomeAssistant(entity.entity_id, service));
+          card.append(button);
+        }
+      }
+      return card;
+    }));
+  } catch (error) {
+    root.textContent = `Home Assistant unavailable: ${error.message}`;
+  }
+}
+
+async function controlHomeAssistant(entityId, service) {
+  try {
+    const result = await api("/api/home-assistant/control", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ entity_id: entityId, service }),
+    });
+    $("#toolResult").textContent = JSON.stringify(result, null, 2);
+    await loadHomeAssistantEntities();
+  } catch (error) { showError(error); }
 }
 
 async function controlNamedDevice(name, action, value) {
@@ -505,6 +628,11 @@ $("#fanToggle").addEventListener("click", () => invokeTool("set_fan", {
 }));
 $("#fanSpeed").addEventListener("input", () => { $("#fanSpeedValue").textContent = $("#fanSpeed").value; });
 $("#apiBase").value = apiBase;
+document.querySelectorAll("[data-route-link]").forEach(link => link.addEventListener("click", navigateRoute));
+window.addEventListener("popstate", () => {
+  applyRoute();
+  if (currentRoute() === "connect" || currentRoute() === "secrets") loadConfigurationStatus();
+});
 checkSession().catch(() => setAuthenticated(false));
 document.addEventListener("visibilitychange", () => {
   updateDashboardPresence(document.visibilityState === "visible");

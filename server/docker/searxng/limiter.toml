@@ -1,0 +1,14 @@
+[botdetection]
+ipv4_prefix = 32
+ipv6_prefix = 48
+# Keep SearXNG's packaged loopback-only trusted proxy defaults.
+# Internal Docker clients are identified by their peer IP; forwarded headers are not trusted.
+
+[botdetection.ip_limit]
+filter_link_local = false
+link_token = false
+
+[botdetection.ip_lists]
+block_ip = []
+pass_ip = []
+pass_searxng_org = true

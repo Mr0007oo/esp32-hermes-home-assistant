@@ -8,19 +8,19 @@ def test_curated_voices_cover_each_language_and_gender():
     assert all({"female", "male", "kokoro_lang"} <= set(item) for item in LANGUAGES.values())
 
 
-def test_missing_voice_falls_back_to_available_voice():
-    voice, language, fallback = choose_voice("fr", "male", {"ff_siwis", "af_heart"})
-    assert (voice, language, fallback) == ("ff_siwis", "fr-fr", True)
+def test_french_has_no_verified_male_voice():
+    with pytest.raises(ValueError, match="no verified male"):
+        choose_voice("fr", "male", {"ff_siwis", "af_heart"})
 
 
-def test_missing_language_voice_uses_english_pack_fallback():
-    voice, language, fallback = choose_voice("ja", "male", {"af_heart"})
-    assert (voice, language, fallback) == ("af_heart", "en-us", True)
+def test_missing_language_voice_does_not_fallback_to_another_language():
+    with pytest.raises(ValueError, match="do not substitute"):
+        choose_voice("ja", "male", {"af_heart"})
 
 
-def test_fallback_language_matches_selected_voice_pack():
-    voice, language, fallback = choose_voice("ja", "female", {"bf_emma"})
-    assert (voice, language, fallback) == ("bf_emma", "en-gb", True)
+def test_missing_voice_does_not_cross_language_or_gender():
+    with pytest.raises(ValueError, match="do not substitute"):
+        choose_voice("ja", "female", {"bf_emma"})
 
 
 def test_voice_selector_rejects_unknown_language_and_empty_packs():

@@ -10,6 +10,7 @@
     header{position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;padding:1rem clamp(1rem,4vw,3rem);background:#0f172a;border-bottom:1px solid var(--line)}header h1{text-shadow:none}
     h1,h2,h3,p{margin-top:0}h1{font-size:1.2rem;letter-spacing:.08em;margin:0}h2{font-size:1rem;letter-spacing:.07em;color:var(--cyan);text-transform:uppercase}
     main{max-width:1440px;margin:auto;padding:1.4rem clamp(1rem,4vw,3rem) 3rem}.grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:1rem}
+    nav{display:flex;gap:.45rem;flex-wrap:wrap;margin-bottom:1rem}nav a{color:var(--cyan);border:1px solid var(--line);border-radius:8px;padding:.45rem .7rem;text-decoration:none}nav a[aria-current="page"]{background:#164e63;border-color:var(--cyan)}
     section,.login-card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:1.1rem}.grid section:nth-child(3n){border-color:var(--line)}
     .identity{grid-column:span 5}.tools{grid-column:span 3}.hardware{grid-column:span 4}.devices{grid-column:span 12}.voice{grid-column:span 6}.terminal{grid-column:span 6}.approvals{grid-column:span 12}
     button,input,select{font:inherit;color:inherit;background:#0b1220;border:1px solid #334155;border-radius:8px;padding:.62rem .75rem}
@@ -42,21 +43,30 @@
       <div class="row"><span id="connection" class="status">AUTHENTICATED</span><button id="logout">Logout</button></div>
     </header>
     <main>
+      <nav aria-label="Dashboard sections">
+        <a href="/home" data-route-link="home">Home</a>
+        <a href="/devices" data-route-link="devices">Devices</a>
+        <a href="/connect" data-route-link="connect">Connect</a>
+        <a href="/flasher" data-route-link="flasher">Flasher</a>
+        <a href="/secrets" data-route-link="secrets">Secrets</a>
+      </nav>
       <div class="grid">
-        <section class="identity"><h2>Identity &amp; Live Capabilities</h2><div id="identity">Loading live manifest…</div><p id="brain" class="muted"></p></section>
-        <section class="tools"><h2>MCP Tool Surface</h2><div id="toolList" class="row"></div><pre id="toolResult">No tool invoked.</pre></section>
-        <section class="hardware"><h2>Hardware / Simulation Twin</h2>
+        <section class="identity" data-dashboard-view="home"><h2>Identity &amp; Live Capabilities</h2><div id="identity">Loading live manifest…</div><p id="brain" class="muted"></p></section>
+        <section class="tools" data-dashboard-view="home"><h2>MCP Tool Surface</h2><div id="toolList" class="row"></div><pre id="toolResult">No tool invoked.</pre></section>
+        <section class="hardware" data-dashboard-view="home"><h2>Hardware / Simulation Twin</h2>
           <div id="distanceGauge" class="gauge"><strong id="distance">-- cm</strong></div>
           <div class="row"><button id="ledToggle">LED: OFF</button><label class="muted">Brightness</label><input id="ledBrightness" type="range" min="0" max="255" value="255"><span id="brightnessValue">255</span></div>
           <div class="fan" id="fanIcon" aria-label="Fan speed indicator">✳</div>
           <div class="row"><button id="fanToggle">Fan: OFF</button><input id="fanSpeed" type="range" min="0" max="255" value="180"><span id="fanSpeedValue">180</span></div>
           <pre id="hardwareStatus">Waiting for status…</pre>
         </section>
-        <section class="devices"><h2>Named Devices // GPIO &amp; PCA9685 CH0–CH15</h2>
+        <section class="devices" data-dashboard-view="devices"><h2>Named Devices // GPIO &amp; PCA9685 CH0–CH15</h2>
           <div class="row"><button id="reattachDevices">Re-attach / Re-probe hardware</button><span id="probeStatus" class="status"></span></div>
           <div id="deviceList" class="grid"></div>
+          <h2>Home Assistant Entities</h2>
+          <div id="homeAssistantDevices" class="grid"><span class="muted">Home Assistant unavailable.</span></div>
         </section>
-        <section class="voice"><h2>Browser Voice Console</h2>
+        <section class="voice" data-dashboard-view="home"><h2>Browser Voice Console</h2>
           <div class="jarvis-wrap"><div id="jarvisRing" class="jarvis-ring" aria-hidden="true"></div><span id="speakingState" class="status">VOICE STANDBY</span></div>
           <div class="row"><select id="language"><option value="en-US">English (US)</option><option value="en-GB">English (UK)</option><option value="hi">Hindi</option><option value="es">Spanish</option><option value="fr">French</option><option value="ja">Japanese</option><option value="zh">Mandarin Chinese</option><option value="it">Italian</option><option value="pt">Portuguese</option></select>
             <button class="voice-pill" data-gender="female">Female</button><button class="voice-pill" data-gender="male">Male</button><button id="setVoice">Apply voice</button></div>
@@ -66,8 +76,11 @@
           <div class="row"><input id="command" placeholder="Type a command…" style="flex:1"><button id="send">Send</button></div>
           <div id="chatLog" class="terminal-log" aria-live="polite"></div><audio id="audioReply" controls></audio><span id="voiceInfo" class="muted"></span>
         </section>
-        <section class="terminal"><h2>Agent Live Task Terminal</h2><div id="task" class="terminal-log">No active task.</div><div id="eventLog" class="terminal-log" aria-live="polite"></div></section>
-        <section class="approvals"><h2>Human Approval Queue</h2><p class="muted">Sensitive actions remain blocked until an administrator approves them.</p><div id="approvalList">No pending approvals.</div></section>
+        <section class="terminal" data-dashboard-view="home"><h2>Agent Live Task Terminal</h2><div id="task" class="terminal-log">No active task.</div><div id="eventLog" class="terminal-log" aria-live="polite"></div></section>
+        <section class="approvals" data-dashboard-view="home"><h2>Human Approval Queue</h2><p class="muted">Sensitive actions remain blocked until an administrator approves them.</p><div id="approvalList">No pending approvals.</div></section>
+        <section class="route-page" data-dashboard-view="connect"><h2>Integration Connections</h2><div id="connectionStatus" class="grid"></div><p id="connectionGuidance" class="muted"></p></section>
+        <section class="route-page" data-dashboard-view="flasher"><h2>Firmware Flasher</h2><div id="flasherStatus"></div><div class="row"><button id="flashFirmware" disabled>Flash firmware</button><span class="muted">Browser flashing is unavailable in this build.</span></div></section>
+        <section class="route-page" data-dashboard-view="secrets"><h2>Secret Configuration</h2><div id="secretStatus"></div><p class="muted">Secret values are never returned to the browser. Configure them in the local ignored <code>server/docker/.env</code> file and restart the service.</p></section>
       </div>
     </main>
   </div>

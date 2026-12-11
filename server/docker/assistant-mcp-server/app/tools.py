@@ -4,6 +4,7 @@ from .config import Settings
 from .device_registry import default_device_registry, normalize_device
 from .security import redact_secrets
 from .state import RuntimeState, utc_now
+from .home_assistant import HomeAssistantService
 
 TOOLS = [
     {"name": "read_ultrasonic", "description": "Read the current ultrasonic distance in centimeters.",
@@ -32,14 +33,31 @@ TOOLS = [
          "language": {"type": "string", "enum": ["en-US", "en-GB", "hi", "es", "fr", "ja", "zh", "it", "pt"]},
          "gender": {"type": "string", "enum": ["male", "female"]}},
                      "required": ["language"], "additionalProperties": False}},
+    {"name": "ha_list_entities", "description": "List Home Assistant entities visible to this assistant.",
+     "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+    {"name": "ha_get_state", "description": "Read one Home Assistant entity state by entity ID.",
+     "inputSchema": {"type": "object", "properties": {"entity_id": {"type": "string"}},
+                     "required": ["entity_id"], "additionalProperties": False}},
+    {"name": "ha_control", "description": "Perform an allowlisted Home Assistant operation and verify its resulting state.",
+     "inputSchema": {"type": "object", "properties": {
+         "entity_id": {"type": "string"}, "service": {"type": "string"},
+         "data": {"type": "object"}},
+                     "required": ["entity_id", "service"], "additionalProperties": False}},
 ]
 
 
 class ToolHandlers:
-    def __init__(self, settings: Settings, state: RuntimeState):
+    def __init__(
+        self, settings: Settings, state: RuntimeState,
+        home_assistant: HomeAssistantService | None = None,
+    ):
         self.settings = settings
         self.state = state
         self.approval_requester: Callable[..., Awaitable[dict]] | None = None
+        self.home_assistant = home_assistant
+
+    def set_home_assistant(self, service: HomeAssistantService) -> None:
+        self.home_assistant = service
 
     def set_approval_requester(self, requester: Callable[..., Awaitable[dict]]) -> None:
         self.approval_requester = requester
@@ -197,6 +215,26 @@ class ToolHandlers:
         return await self._device_request("/api/devices/control", payload)
 
     async def call(self, name: str, arguments: dict[str, Any]) -> dict:
+        if name.startswith("ha_"):
+            if self.home_assistant is None:
+                raise RuntimeError("Home Assistant integration is unavailable")
+            if name == "ha_list_entities":
+                return {"entities": await self.home_assistant.list_entities()}
+            if name == "ha_get_state":
+                entity_id = arguments.get("entity_id")
+                if not isinstance(entity_id, str):
+                    raise ValueError("entity_id must be a string")
+                return await self.home_assistant.get_state(entity_id)
+            if name == "ha_control":
+                entity_id = arguments.get("entity_id")
+                service = arguments.get("service")
+                data = arguments.get("data", {})
+                if not isinstance(entity_id, str) or not isinstance(service, str):
+                    raise ValueError("entity_id and service must be strings")
+                if not isinstance(data, dict):
+                    raise ValueError("data must be an object")
+                return await self.home_assistant.operate(entity_id, service, data)
+            raise ValueError(f"Unknown Home Assistant tool: {name}")
         if name == "read_ultrasonic":
             return await self._device_request("/api/sensor/distance")
         if name == "set_led":
@@ -278,11 +316,17 @@ class ToolHandlers:
         if name == "set_tts_language":
             language = arguments["language"]
             gender = arguments.get("gender", self.state.tts_gender)
-            supported_languages = {"en-US", "en-GB", "hi", "es", "fr", "ja", "zh", "it", "pt"}
-            if not isinstance(language, str) or language not in supported_languages:
-                raise ValueError(f"Unsupported language: {language}")
-            if not isinstance(gender, str) or gender not in {"male", "female"}:
-                raise ValueError("gender must be 'male' or 'female'")
+            from .voice_registry import supported_genders
+            if not isinstance(language, str):
+                raise ValueError("language must be a string")
+            try:
+                supported = supported_genders(language)
+            except ValueError as exc:
+                raise ValueError(str(exc)) from exc
+            if not isinstance(gender, str) or gender not in supported:
+                raise ValueError(
+                    f"{language} only supports verified genders: {', '.join(supported)}"
+                )
             from .capabilities import build_manifest
 
             if build_manifest(self.settings, self.state)["esp32"]["connected"]:

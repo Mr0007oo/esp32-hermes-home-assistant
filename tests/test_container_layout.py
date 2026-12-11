@@ -17,10 +17,13 @@ def test_combined_image_installs_kokoro_voice_selector_on_python_path():
     assert "COPY server/docker/faster-whisper/app.py ./faster_whisper_app.py" in dockerfile
 
 
-def test_compose_runs_one_combined_image_with_internal_speech_and_persistent_models():
+def test_compose_runs_combined_assistant_with_optional_independent_services():
     compose = (DOCKER_DIR / "docker-compose.yml").read_text()
 
-    assert compose.count("    image:") == 1
+    assert compose.count("    image:") >= 1
+    assert "agent-zero:" in compose
+    assert "home-assistant:" in compose
+    assert "searxng:" in compose
     assert "esp32-hermes-home-assistant:${IMAGE_TAG:-latest}" in compose
     assert "http://127.0.0.1:8001" in compose
     assert "http://127.0.0.1:8002" in compose
@@ -28,7 +31,7 @@ def test_compose_runs_one_combined_image_with_internal_speech_and_persistent_mod
     assert '"${MCP_PORT:-8081}:8081"' in compose
     assert "whisper-models:/models/whisper" in compose
     assert "kokoro-models:/models/kokoro" in compose
-    assert "name: freellm_0007-network" in compose
+    assert "freellm_0007-network" not in compose
     assert '["CMD", "python", "/app/healthcheck.py"]' in compose
 
 

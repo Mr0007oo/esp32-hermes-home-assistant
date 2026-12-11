@@ -15,21 +15,6 @@ jobs:
           cache-dependency-path: tests/requirements.txt
       - run: python -m pip install -r tests/requirements.txt
       - run: python -m pytest -q tests/test_*.py
-  live-llm-smoke:
-    runs-on: ubuntu-latest
-    env:
-      LIVE_OPENAI_BASE_URL: ${{ secrets.OPENAI_BASE_URL }}
-      LIVE_OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-      LIVE_OPENAI_MODEL: ${{ secrets.OPENAI_MODEL }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: tests/requirements.txt
-      - run: python -m pip install -r tests/requirements.txt
-      - run: python -m pytest -q -rs tests/integration/test_live_llm.py
   browser-e2e:
     runs-on: ubuntu-latest
     env:
@@ -60,9 +45,9 @@ jobs:
     env:
       RUN_REAL_SPEECH_INTEGRATION: "1"
       RUN_REAL_VOICE_PIPELINE: "1"
-      KOKORO_MODEL_PATH: ${{ runner.temp }}/hermes-models/kokoro-v1.0.onnx
-      KOKORO_VOICES_PATH: ${{ runner.temp }}/hermes-models/voices-v1.0.bin
-      WHISPER_MODEL_CACHE: ${{ runner.temp }}/hermes-models/whisper
+      KOKORO_MODEL_PATH: ${{ runner.temp }}/assistant-models/kokoro-v1.0.onnx
+      KOKORO_VOICES_PATH: ${{ runner.temp }}/assistant-models/voices-v1.0.bin
+      WHISPER_MODEL_CACHE: ${{ runner.temp }}/assistant-models/whisper
       WHISPER_MODEL: base
       KOKORO_DOWNLOAD_TIMEOUT_SECONDS: "600"
       SPEECH_INTEGRATION_ARTIFACT_DIR: ${{ runner.temp }}/speech-model-artifacts
@@ -77,7 +62,7 @@ jobs:
             server/docker/requirements.txt
       - uses: actions/cache@v4
         with:
-          path: ${{ runner.temp }}/hermes-models
+          path: ${{ runner.temp }}/assistant-models
           key: speech-model-assets-${{ runner.os }}-kokoro-v1.1-whisper-base
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - run: python -m pip install -r tests/e2e/requirements.txt -r server/docker/requirements.txt
@@ -117,4 +102,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build --tag esp32-hermes-home-assistant:ci-smoke -f server/docker/Dockerfile .
-      - run: HERMES_SMOKE_IMAGE=esp32-hermes-home-assistant:ci-smoke python3 tests/container_smoke.py
+      - run: ASSISTANT_SMOKE_IMAGE=esp32-hermes-home-assistant:ci-smoke python3 tests/container_smoke.py

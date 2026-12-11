@@ -99,20 +99,17 @@ and real voice-pipeline CI jobs.
 | Runtime versions in rebuilt image | PASS | PyAV 16.0.1 and Faster-Whisper 1.2.1 |
 | Combined-container health, assistant/STT/TTS liveness, isolated login and simulation capabilities | PASS | `HERMES_SMOKE_IMAGE=esp32-hermes-home-assistant:mission-verified python3 tests/container_smoke.py` |
 | Actual model-backed STT/TTS and browser pipeline | PASS | `tests/integration/test_speech_models.py` and `tests/integration/test_voice_pipeline.py` |
-| Compose configuration/startup | BLOCKED | `server/docker/.env` is absent and the external `freellm_0007-network` is not present |
+| Compose configuration/startup | PARTIALLY VERIFIED | Compose validates with the example environment; live startup still requires a deployment `.env` and service images |
 | Host-native speech-service installation | NOT TARGETED | The host lacks FFmpeg and uses Python 3.14; the supported/tested runtime is the Python 3.12 container |
 
-`docker compose --env-file server/docker/.env.example -f
-server/docker/docker-compose.yml config -q` was attempted and fails because
-Compose's service-level `env_file: .env` resolves to the missing
-`server/docker/.env`. No `.env` was created, and no external network or
-production resource was changed. The isolated image smoke test does not claim
-to validate the external Compose network.
+Compose was validated with a temporary copy of `.env.example`; no `.env`,
+external network, or production resource was changed. The project-owned
+default network is used by all services.
 
 ## Outstanding dependency/release risks
 
-1. Supply an isolated deployment `.env` and the intended external Docker
-   network, then verify the exact Compose topology and service health.
+1. Supply an isolated deployment `.env`, then verify the exact Compose topology
+   and service health.
 2. Exercise ARM64 builds and native inference on ARM64 before claiming
    cross-architecture speech compatibility.
 3. Consider locking test and PlatformIO transitive dependencies if exact
