@@ -13,14 +13,24 @@ services:
       WHISPER_MODEL_CACHE: ${WHISPER_MODEL_CACHE:-/models/whisper}
       KOKORO_MODEL_PATH: ${KOKORO_MODEL_PATH:-/models/kokoro/kokoro-v1.0.onnx}
       KOKORO_VOICES_PATH: ${KOKORO_VOICES_PATH:-/models/kokoro/voices-v1.0.bin}
+      AGENT_ZERO_API_KEY_FILE: /a0/usr/.mission12-agent-zero-api-key
+      AGENT_ZERO_API_KEY: ""
+      AGENT_ZERO_AUTH_LOGIN: ""
+      AGENT_ZERO_AUTH_PASSWORD: ""
+      AGENT_ZERO_OTHER_BASE_URL: ""
+      AGENT_ZERO_OTHER_MODEL: ""
+      AGENT_ZERO_OTHER_API_KEY: ""
+      SEARXNG_SECRET: ""
+      MCP_PORT: 8081
     ports:
       - "${ASSISTANT_PORT:-8000}:8000"
       - "${MCP_PORT:-8081}:8081"
     volumes:
       - whisper-models:/models/whisper
       - kokoro-models:/models/kokoro
+      - voice-settings:/data
+      - agent-zero-data:/a0/usr:ro
     networks:
-      - freellm_0007-network
       - default
     healthcheck:
       test: ["CMD", "python", "/app/healthcheck.py"]
@@ -30,12 +40,108 @@ services:
       start_period: 60s
     restart: unless-stopped
 
+  agent-zero-provision:
+    image: agent0ai/agent-zero@sha256:28a9a19e3168d44d53c78fb1a6c7cf086c9e7d6d621d906660d5ec1170d065c1
+    profiles: ["agentic"]
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["python3 /provision/agent_zero_provision.py"]
+    environment:
+      AGENT_ZERO_AUTH_LOGIN: ${AGENT_ZERO_AUTH_LOGIN:?AGENT_ZERO_AUTH_LOGIN is required}
+      AGENT_ZERO_AUTH_PASSWORD: ${AGENT_ZERO_AUTH_PASSWORD:?AGENT_ZERO_AUTH_PASSWORD is required}
+      AGENT_ZERO_OTHER_BASE_URL: ${AGENT_ZERO_OTHER_BASE_URL:?AGENT_ZERO_OTHER_BASE_URL is required}
+      AGENT_ZERO_OTHER_MODEL: ${AGENT_ZERO_OTHER_MODEL:?AGENT_ZERO_OTHER_MODEL is required}
+      AGENT_ZERO_OTHER_API_KEY: ${AGENT_ZERO_OTHER_API_KEY:?AGENT_ZERO_OTHER_API_KEY is required}
+      AGENT_ZERO_PROVIDER_ID: other
+      AGENT_ZERO_PROVIDER_LITELLM: openai
+      AGENT_ZERO_PROVIDER_MODE: chat
+    volumes:
+      - agent-zero-data:/a0/usr
+      - ./agent-zero-provision.py:/provision/agent_zero_provision.py:ro
+    networks:
+      - default
+
+  agent-zero:
+    image: agent0ai/agent-zero@sha256:28a9a19e3168d44d53c78fb1a6c7cf086c9e7d6d621d906660d5ec1170d065c1
+    profiles: ["agentic"]
+    ports:
+      - "${AGENT_ZERO_PORT:-5080}:80"
+    depends_on:
+      agent-zero-provision:
+        condition: service_completed_successfully
+    environment:
+      BRANCH: v2.16
+      SEARXNG_BASE_URL: ${SEARXNG_BASE_URL:-http://searxng:8080}
+    volumes:
+      - agent-zero-data:/a0/usr
+      - ./agent-zero-searxng.py:/a0/helpers/searxng.py:ro
+    networks:
+      - default
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:80/api/health >/dev/null"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
+  home-assistant:
+    image: ${HOME_ASSISTANT_IMAGE:-ghcr.io/home-assistant/home-assistant:stable}
+    profiles: ["smarthome"]
+    privileged: false
+    ports:
+      - "${HOME_ASSISTANT_PORT:-8123}:8123"
+    volumes:
+      - home-assistant-config:/config
+    networks:
+      - default
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8123/manifest.json >/dev/null"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
+  searxng:
+    image: ${SEARXNG_IMAGE:-searxng/searxng@sha256:649ac027b32c7175cd21f7dfb52d2aac208a4366d8fdb5df9861320b8c377581}
+    profiles: ["research"]
+    depends_on:
+      valkey:
+        condition: service_healthy
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET:?SEARXNG_SECRET is required for the research profile}
+      SEARXNG_LIMITER: "true"
+    ports:
+      - "${SEARXNG_PORT:-8085}:8080"
+    volumes:
+      - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
+      - ./searxng/limiter.toml:/etc/searxng/limiter.toml:ro
+    networks:
+      - default
+    restart: unless-stopped
+
+  valkey:
+    image: valkey/valkey:8-alpine
+    profiles: ["research"]
+    command: ["valkey-server", "--appendonly", "yes"]
+    volumes:
+      - searxng-valkey-data:/data
+    networks:
+      - default
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
 volumes:
   whisper-models:
   kokoro-models:
+  voice-settings:
+  agent-zero-data:
+  home-assistant-config:
+  searxng-valkey-data:
 
 networks:
-  freellm_0007-network:
-    name: freellm_0007-network
-    external: true
   default: {}

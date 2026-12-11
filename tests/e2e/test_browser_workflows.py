@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[2]
 APP_DIR = ROOT / "server/docker/assistant-mcp-server"
 WRAPPER_DIR = ROOT / "web/mcp-wrapper"
 ARTIFACT_DIR = Path(
-    os.getenv("PLAYWRIGHT_ARTIFACTS_DIR", str(Path(os.getenv("TMPDIR", "/tmp")) / "hermes-playwright-artifacts"))
+    os.getenv("PLAYWRIGHT_ARTIFACTS_DIR", str(Path(os.getenv("TMPDIR", "/tmp")) / "assistant-playwright-artifacts"))
 )
 ADMIN_USERNAME = "e2e-admin"
 ADMIN_PASSWORD = "e2e-local-admin-password"
@@ -70,11 +70,8 @@ def web_services():
             "MCP_CLIENT_API_KEY": MCP_CLIENT_API_KEY,
             "ESP32_BASE_URL": "",
             "ESP32_SIMULATION": "true",
-            "OPENAI_BASE_URL": "",
-            "OPENAI_API_KEY": "",
-            "OPENAI_MODEL": "",
-            "HERMES_BASE_URL": "",
-            "HERMES_API_KEY": "",
+            "AGENT_ZERO_BASE_URL": "",
+            "AGENT_ZERO_API_KEY": "",
             "DASHBOARD_TITLE": "E2E Command Center",
             "ASSISTANT_NAME": "E2E Assistant",
             "CREATOR_NAME": "E2E Creator",
@@ -193,6 +190,25 @@ def authenticate(page: Page, web_services) -> None:
     expect(page.locator("#loginScreen")).to_be_hidden()
 
 
+@pytest.mark.parametrize("route", ["home", "devices", "connect", "flasher", "secrets"])
+def test_required_routes_render_after_direct_navigation(page, web_services, route):
+    page.goto(f"{web_services['api_url']}/{route}")
+    page.locator("#apiBase").fill(web_services["api_url"])
+    page.locator("#username").fill(ADMIN_USERNAME)
+    page.locator("#password").fill(ADMIN_PASSWORD)
+    page.get_by_role("button", name="Secure Login").click()
+    expect(page.locator("#app")).to_be_visible()
+    expect(page.locator(f'[data-dashboard-view="{route}"]').first).to_be_visible()
+    expect(page.locator(f'[data-route-link="{route}"]')).to_have_attribute("aria-current", "page")
+    page.reload()
+    expect(page.locator("#app")).to_be_visible()
+    expect(page.locator(f'[data-dashboard-view="{route}"]').first).to_be_visible()
+
+
+def test_unknown_route_returns_not_found(page, web_services):
+    assert page.request.get(f"{web_services['api_url']}/not-a-dashboard-route").status == 404
+
+
 def api_fetch(page: Page, api_url: str, method: str, path: str, body=None, headers=None):
     return page.evaluate(
         """async ({url, method, path, body, headers}) => {
@@ -253,7 +269,7 @@ def test_login_branding_and_unauthenticated_api_rejection(page, web_services):
     save_screenshot(page, "desktop-dashboard")
 
     session_cookies = page.context.cookies(web_services["api_url"])
-    session_cookie = next(item for item in session_cookies if item["name"] == "hermes_admin_session")
+    session_cookie = next(item for item in session_cookies if item["name"] == "assistant_admin_session")
     assert session_cookie["httpOnly"] is True
     capabilities = page.request.get(f"{web_services['api_url']}/api/capabilities").json()
     assert capabilities["brain_mode"] == "simulation"
@@ -274,10 +290,7 @@ def test_invalid_login_shows_accessible_error(page, web_services):
 
 @pytest.mark.parametrize(
     ("mode", "connected", "expected_capability"),
-    [
-        ("hermes", True, "web page browsing"),
-        ("openai_compatible", False, "web browsing"),
-    ],
+    [("agent_zero", True, "web page browsing")],
 )
 def test_brain_mode_and_hardware_capabilities_render_from_manifest(
     page, web_services, mode, connected, expected_capability
@@ -285,16 +298,13 @@ def test_brain_mode_and_hardware_capabilities_render_from_manifest(
     manifest = page.request.get(f"{web_services['api_url']}/api/capabilities").json()
     manifest["brain_mode"] = mode
     manifest["integrations"] = {
-        "hermes_configured": mode == "hermes",
-        "openai_compatible_configured": mode == "openai_compatible",
+        "agent_zero_configured": mode == "agent_zero",
     }
     manifest["allowed_capabilities"] = (
         ["autonomous multi-step agent", "web page browsing", "ESP32 and PCA9685 control"]
-        if mode == "hermes"
-        else ["generic Q&A chatbot", "conversational assistance", "direct ESP32 hardware control"]
     )
     manifest["inactive_capabilities"] = (
-        [] if mode == "hermes" else ["web browsing", "computer-use agent tasks"]
+        []
     )
     manifest["esp32"]["connected"] = connected
     manifest["esp32"]["simulation"] = not connected
@@ -363,7 +373,9 @@ def test_browser_voice_text_and_curated_voice_fallback(page, web_services):
     expect(page.locator("#voiceInfo")).to_have_text("Voice: ja, male")
     selected_voice = page.request.get(f"{api_url}/api/voice")
     assert selected_voice.status == 200
-    assert selected_voice.json() == {"language": "ja", "gender": "male"}
+    selected = selected_voice.json()
+    assert selected["language"] == "ja"
+    assert selected["gender"] == "male"
     save_screenshot(page, "voice-console")
 
     page.get_by_role("button", name="Toggle Mic").click()

@@ -10,7 +10,7 @@ import urllib.request
 import uuid
 
 
-IMAGE = os.getenv("HERMES_SMOKE_IMAGE", "esp32-hermes-home-assistant:mission-check")
+IMAGE = os.getenv("ASSISTANT_SMOKE_IMAGE", "esp32-hermes-home-assistant:mission-check")
 
 
 def docker(*arguments: str) -> str:
@@ -41,7 +41,7 @@ def request_json(url: str, opener=None, payload=None):
 
 
 def main() -> None:
-    container_name = f"hermes-container-smoke-{uuid.uuid4().hex[:12]}"
+    container_name = f"assistant-container-smoke-{uuid.uuid4().hex[:12]}"
     values = {
         "ADMIN_USERNAME": "container-smoke-admin",
         "ADMIN_PASSWORD": secrets.token_urlsafe(36),
@@ -49,11 +49,8 @@ def main() -> None:
         "ESP32_API_KEY": secrets.token_urlsafe(36),
         "MCP_CLIENT_API_KEY": secrets.token_urlsafe(36),
         "ESP32_SIMULATION": "true",
-        "OPENAI_BASE_URL": "",
-        "OPENAI_API_KEY": "",
-        "OPENAI_MODEL": "",
-        "HERMES_BASE_URL": "",
-        "HERMES_API_KEY": "",
+        "AGENT_ZERO_BASE_URL": "",
+        "AGENT_ZERO_API_KEY": "",
         "CORS_ALLOWED_ORIGINS": "http://localhost",
     }
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", delete=False) as env_file:

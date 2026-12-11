@@ -29,13 +29,13 @@ os.environ.setdefault(
     "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/voices-v1.0.bin",
 )
 ROOT = Path(__file__).resolve().parents[2]
-PHRASE = "Hello Hermes, turn on the living room light."
-MODEL_ROOT = Path(tempfile.gettempdir()) / "hermes-speech-models"
+PHRASE = "Hello Assistant, turn on the living room light."
+MODEL_ROOT = Path(tempfile.gettempdir()) / "assistant-speech-models"
 os.environ.setdefault("KOKORO_MODEL_PATH", str(MODEL_ROOT / "kokoro-v1.0.onnx"))
 os.environ.setdefault("KOKORO_VOICES_PATH", str(MODEL_ROOT / "voices-v1.0.bin"))
 os.environ.setdefault("WHISPER_MODEL_CACHE", str(MODEL_ROOT / "whisper"))
 ARTIFACT_DIR = Path(
-    os.getenv("SPEECH_INTEGRATION_ARTIFACT_DIR", str(Path(tempfile.gettempdir()) / "hermes-speech-artifacts"))
+    os.getenv("SPEECH_INTEGRATION_ARTIFACT_DIR", str(Path(tempfile.gettempdir()) / "assistant-speech-artifacts"))
 )
 ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
 REPORT_PATH = ARTIFACT_DIR / "speech-integration-report.json"
@@ -78,7 +78,7 @@ def spoken_wav():
         assert wav.getframerate() > 0
         assert wav.getnframes() / wav.getframerate() > 0.1
         duration_seconds = wav.getnframes() / wav.getframerate()
-    (ARTIFACT_DIR / "hello-hermes.wav").write_bytes(response.content)
+    (ARTIFACT_DIR / "hello-assistant.wav").write_bytes(response.content)
     report["tts"] = {
         "status": "PASS",
         "content_type": response.headers["content-type"],

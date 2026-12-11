@@ -1,9 +1,12 @@
+import asyncio
+
 import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from app.main import app, runtime, settings
 from app import main as main_module
+from app.agent_zero import AgentZeroTask
 from app.capabilities import build_manifest, system_prompt
 from dataclasses import replace
 
@@ -63,18 +66,6 @@ def test_stt_proxy_rejects_oversized_and_empty_audio(admin_client, monkeypatch):
 
     assert oversized.status_code == 413
     assert empty.status_code == 400
-
-
-def test_hermes_task_update_includes_timestamp_for_live_clients(admin_client):
-    response = admin_client.post(
-        "/api/hermes/task",
-        json={"task": {"current_task": "Research", "current_step": "Searching"}, "timestamp": "2026-01-02T03:04:05Z"},
-    )
-    assert response.status_code == 200
-    active = admin_client.get("/api/hermes/task").json()["task"]
-    assert active["current_task"] == "Research"
-    assert active["current_step"] == "Searching"
-    assert active["timestamp"] == "2026-01-02T03:04:05Z"
 
 
 def test_device_registry_and_reattach_endpoint_cover_all_pca_channels(admin_client):
@@ -233,14 +224,14 @@ def test_websocket_events_require_admin_session_and_broadcast_task_updates(admin
         "/ws/events", headers={"Origin": "http://localhost:8000"}
     ) as websocket:
         assert websocket.receive_json()["type"] == "snapshot"
-        response = admin_client.post(
-            "/api/hermes/task",
-            json={"task": {"current_task": "Approved task", "current_step": "Waiting"}},
-        )
-        assert response.status_code == 200
+        asyncio.run(main_module.agent_zero._emit(
+            AgentZeroTask("task-activity", None, "test", status="running"),
+            "task_started",
+            "Agent Zero task started",
+        ))
         event = websocket.receive_json()
-        assert event["type"] == "hermes_task"
-        assert event["task"]["current_task"] == "Approved task"
+        assert event["type"] == "agent_zero_task"
+        assert event["task"]["task_id"] == "task-activity"
 
 
 def test_esp32_heartbeat_rejects_missing_or_invalid_api_key():
@@ -292,37 +283,15 @@ def test_approval_request_and_resolution_accept_only_admin_or_esp32_for_review()
     assert decision.json()["approval"]["decision"] == "reject"
 
 
-def test_hermes_bearer_key_can_create_approval(monkeypatch):
-    hermes_settings = replace(
-        settings,
-        hermes_base_url="https://hermes.example",
-        hermes_api_key="test-hermes-agent-key",
-    )
-    monkeypatch.setattr("app.main.settings", hermes_settings)
-    response = TestClient(app).post(
-        "/api/approvals/request",
-        headers={"Authorization": "Bearer test-hermes-agent-key"},
-        json={
-            "task_id": "hermes-task",
-            "command": "sensitive operation",
-            "working_context": "Hermes approval hook",
-            "risk_level": "critical",
-        },
-    )
-    assert response.status_code == 202
-
-
-def test_capability_system_prompt_spells_out_openai_limits():
+def test_capability_system_prompt_reports_agent_zero_boundary():
     runtime.last_heartbeat = None
-    openai_settings = replace(
+    agent_zero_settings = replace(
         settings,
-        openai_base_url="https://example.invalid/v1",
-        openai_api_key="test-key",
-        openai_model="test-model",
+        agent_zero_base_url="http://agent-zero",
+        agent_zero_api_key="test-key",
     )
-    manifest = build_manifest(openai_settings, runtime)
-    prompt = system_prompt(openai_settings, runtime)
-    assert manifest["brain_mode"] == "openai_compatible"
-    assert "web browsing" in manifest["inactive_capabilities"]
-    assert "computer-use agent tasks" in manifest["inactive_capabilities"]
-    assert "OFFLINE / SIMULATION MODE" in prompt
+    manifest = build_manifest(agent_zero_settings, runtime)
+    prompt = system_prompt(agent_zero_settings, runtime)
+    assert manifest["brain_mode"] == "agent_zero"
+    assert manifest["integrations"]["agent_zero_configured"] is True
+    assert "web page browsing" in prompt

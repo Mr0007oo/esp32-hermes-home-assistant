@@ -16,11 +16,8 @@ os.environ.update({
     "REQUIRE_COMMAND_APPROVAL": "true",
     "ESP32_SIMULATION": "true",
     "ESP32_BASE_URL": "",
-    "OPENAI_BASE_URL": "",
-    "OPENAI_API_KEY": "",
-    "OPENAI_MODEL": "",
-    "HERMES_BASE_URL": "",
-    "HERMES_API_KEY": "",
+    "AGENT_ZERO_BASE_URL": "",
+    "AGENT_ZERO_API_KEY": "",
 })
 
 

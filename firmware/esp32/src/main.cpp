@@ -29,8 +29,8 @@ constexpr uint16_t DEFAULT_SERVO_MAX_PULSE = 510;
 constexpr uint32_t AUDIO_RATE = 16000;
 constexpr size_t AUDIO_SECONDS = 2;
 const char *BACKEND_URL = "http://192.168.1.10:8000";
-const char *AP_NAME = "Hermes-Setup";
-const char *AP_PASSWORD = "hermes1234";
+const char *AP_NAME = "Assistant-Setup";
+const char *AP_PASSWORD = "assistant1234";
 
 WebServer server(80);
 WebSocketsServer webSocket(81);
@@ -61,12 +61,10 @@ bool fanOn = false;
 uint8_t fanSpeed = 0;
 String ttsLanguage = "en-US";
 String ttsGender = "female";
-String activeTask = "";
 String wifiSsid = "";
 String esp32ApiKey = "";
 String deviceId = "esp32-home-1";
 bool portalMode = false;
-bool hermesConfigured = false;
 bool dashboardVisible = false;
 bool isSpeaking = false;
 float speakingEnergy = 0.0f;
@@ -79,7 +77,6 @@ String creatorName = "";
 String creatorDetails = "";
 unsigned long lastSensorRead = 0;
 unsigned long lastHeartbeat = 0;
-unsigned long lastTaskPoll = 0;
 unsigned long lastDashboardPresence = 0;
 
 void speakText(const String &text);
@@ -440,13 +437,6 @@ String makeStatus() {
   doc["fan_speed"] = fanSpeed;
   doc["tts_language"] = ttsLanguage;
   doc["tts_gender"] = ttsGender;
-  doc["hermes_configured"] = hermesConfigured;
-  JsonDocument task;
-  if (activeTask.length() && !deserializeJson(task, activeTask)) {
-    doc["hermes_task"] = task.as<JsonVariant>();
-  } else {
-    doc["hermes_task"] = nullptr;
-  }
   String json;
   serializeJson(doc, json);
   return json;
@@ -820,7 +810,7 @@ void configureRoutes() {
 <style>
 :root{color-scheme:dark;font:15px system-ui;color:#e2e8f0;background:#070B14}body{max-width:1000px;margin:1.5rem auto;padding:0 1rem}
 section{background:rgba(15,23,42,.82);border:1px solid #334155;border-radius:14px;padding:1rem;margin:1rem 0}
-h1,h2{color:#00F5D4;letter-spacing:.06em}h1{text-shadow:0 0 16px #7b2cbf88}#hermesPanel{border-color:#7b2cbf66}button,input,select{font:inherit;color:inherit;background:#0b1220;border:1px solid #334155;border-radius:8px;padding:.6rem;margin:.2rem}
+h1,h2{color:#00F5D4;letter-spacing:.06em}h1{text-shadow:0 0 16px #7b2cbf88}button,input,select{font:inherit;color:inherit;background:#0b1220;border:1px solid #334155;border-radius:8px;padding:.6rem;margin:.2rem}
 button{color:#00F5D4;border-color:#00F5D477}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#030712;padding:.8rem;border-radius:8px;max-height:260px;overflow:auto}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:.5rem}.approval{border:1px solid #fb7185;padding:.7rem;border-radius:8px;margin:.6rem 0}.approval code{display:block;color:#fda4af;overflow-wrap:anywhere}
 </style>
@@ -843,18 +833,17 @@ button{color:#00F5D4;border-color:#00F5D477}pre{white-space:pre-wrap;overflow-wr
 <select id="wifiSsid"></select><input id="wifiPassword" type="password" placeholder="Wi-Fi password">
 <input id="deviceId" placeholder="Device ID"><input id="apiKey" type="password" placeholder="ESP32 API key">
 <button onclick="saveWifi()">Save &amp; connect</button><p class="muted">The API key is stored in ESP32 NVS and is not shown in telemetry.</p></section>
-<section id="hermesPanel"><h2>Hermes active task</h2><pre id="activeTask">No active task</pre></section>
 <section><h2>Human approval queue</h2><div id="approvals">Loading approvals…</div></section>
 <section><h2>Named devices // GPIO &amp; PCA9685</h2><button onclick="reattach()">Re-attach / Re-probe</button><div id="devices">Loading devices…</div></section>
 <section><h2>Speaking state</h2><div class="jarvis-ring" id="jarvisRing"></div><pre id="speakingState">VOICE STANDBY</pre></section>
 </div><script>
-const statusEl=document.getElementById('deviceStatus'),taskEl=document.getElementById('activeTask'),panelEl=document.getElementById('hermesPanel');
+const statusEl=document.getElementById('deviceStatus');
 async function call(path,data){try{let r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});let text=await r.text();if(!r.ok)throw Error(text);statusEl.textContent=text;refresh()}catch(e){statusEl.textContent='ERROR: '+e.message}}
 async function speak(){await call('/api/audio/speak',{text:document.getElementById('speechText').value})}
 async function setVoice(){await call('/api/voice',{language:document.getElementById('ttsLanguage').value,gender:document.getElementById('ttsGender').value})}
 async function resolveApproval(id,decision){await call('/api/approvals/resolve',{approval_id:id,decision})}
 async function loadBranding(){try{let r=await fetch('/api/capabilities');if(!r.ok)return;let c=await r.json();document.title=c.dashboard_title||'Assistant Device HUD';document.getElementById('brandTitle').textContent=(c.dashboard_title||'SMART HOME')+' // DEVICE HUD';document.getElementById('creator').textContent=c.creator_name?('Built by '+c.creator_name+' — '+(c.creator_details||'')):''}catch(e){console.warn('Branding unavailable',e)}}
-async function refresh(){try{let r=await fetch('/api/status');let s=await r.json();statusEl.textContent=JSON.stringify(s,null,2);document.getElementById('deviceId').value=s.device_id||'';panelEl.hidden=!s.hermes_configured;taskEl.textContent=s.hermes_task?JSON.stringify(s.hermes_task,null,2):'No active task';document.title=s.dashboard_title||'Assistant Device HUD';document.getElementById('brandTitle').textContent=(s.dashboard_title||'SMART HOME')+' // DEVICE HUD';document.getElementById('creator').textContent=s.creator_name?('Built by '+s.creator_name+' — '+(s.creator_details||'')):'';document.getElementById('jarvisRing').classList.toggle('active',!!s.is_speaking&&document.visibilityState==='visible');document.getElementById('speakingState').textContent=s.is_speaking?('SPEAKING // '+s.source+' // '+s.language+' '+s.voice_gender):'VOICE STANDBY';if(document.visibilityState==='visible')fetch('/api/dashboard/presence',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dashboard_id:'onboard',visible:true})});loadApprovals();loadDevices()}catch(e){statusEl.textContent='Status unavailable: '+e.message}}
+async function refresh(){try{let r=await fetch('/api/status');let s=await r.json();statusEl.textContent=JSON.stringify(s,null,2);document.getElementById('deviceId').value=s.device_id||'';document.title=s.dashboard_title||'Assistant Device HUD';document.getElementById('brandTitle').textContent=(s.dashboard_title||'SMART HOME')+' // DEVICE HUD';document.getElementById('creator').textContent=s.creator_name?('Built by '+s.creator_name+' — '+(s.creator_details||'')):'';document.getElementById('jarvisRing').classList.toggle('active',!!s.is_speaking&&document.visibilityState==='visible');document.getElementById('speakingState').textContent=s.is_speaking?('SPEAKING // '+s.source+' // '+s.language+' '+s.voice_gender):'VOICE STANDBY';if(document.visibilityState==='visible')fetch('/api/dashboard/presence',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dashboard_id:'onboard',visible:true})});loadApprovals();loadDevices()}catch(e){statusEl.textContent='Status unavailable: '+e.message}}
 async function loadApprovals(){try{let r=await fetch('/api/approvals');let d=await r.json();let root=document.getElementById('approvals');root.replaceChildren();if(!d.approvals.length){root.textContent='No pending approvals.';return}d.approvals.forEach(a=>{let box=document.createElement('div');box.className='approval';let command=document.createElement('code');command.textContent=a.command;let info=document.createElement('p');info.textContent='Task: '+a.task_id+' | Status: '+(a.status||'pending')+' | Context: '+(a.working_context||'Not provided')+' | Risk: '+a.risk_level+' | Expires: '+a.expires_at;box.append(command,info);['approve','reject'].forEach(decision=>{let b=document.createElement('button');b.textContent=decision.toUpperCase();b.onclick=()=>resolveApproval(a.approval_id,decision);box.append(b)});root.append(box)})}catch(e){document.getElementById('approvals').textContent='Approval service unavailable: '+e.message}}
 async function loadDevices(){try{let r=await fetch('/api/devices');if(!r.ok)throw Error(await r.text());let d=await r.json(),root=document.getElementById('devices');root.replaceChildren();(d.devices||[]).forEach(device=>{let box=document.createElement('div');box.className='approval';let title=document.createElement('b');title.textContent=device.name+' — '+device.type+' — '+device.pin_display;let state=document.createElement('p');state.textContent='Present: '+device.present+' | '+(device.channel_label||'GPIO '+(device.gpio_pin??''))+(device.current_angle!==undefined?' | Angle: '+device.current_angle+'°':'');box.append(title,state);if(device.type==='servo'||device.type==='door_servo'){['open','close'].forEach(action=>{let b=document.createElement('button');b.textContent=action.toUpperCase();b.onclick=()=>call('/api/devices/control',{name:device.name,action});box.append(b)})}root.append(box)});if(!d.devices?.length)root.textContent='No devices reported.'}catch(e){document.getElementById('devices').textContent='Device list unavailable: '+e.message}}
 async function reattach(){await call('/api/devices/reattach',{})}
@@ -1020,21 +1009,6 @@ refresh();loadBranding();setInterval(refresh,5000);document.addEventListener('vi
     server.send(202, "application/json", "{\"speaking\":true}");
     speakText(body["text"].as<String>());
   });
-  server.on("/api/hermes/task", HTTP_GET, []() {
-    HTTPClient http;
-    http.begin(String(BACKEND_URL) + "/api/hermes/task");
-    addBackendHeaders(http);
-    const int code = http.GET();
-    if (code == HTTP_CODE_OK) {
-      JsonDocument response;
-      if (!deserializeJson(response, http.getString())) {
-        hermesConfigured = response["configured"] | false;
-        if (!response["task"].isNull()) serializeJson(response["task"], activeTask);
-      }
-    }
-    http.end();
-    server.send(200, "application/json", activeTask.length() ? activeTask : "{}");
-  });
   server.on("/api/approvals", HTTP_GET, []() {
     HTTPClient http;
     http.begin(String(BACKEND_URL) + "/api/approvals/pending");
@@ -1137,20 +1111,5 @@ void loop() {
     }
     http.end();
     lastHeartbeat = now;
-  }
-  if (WiFi.status() == WL_CONNECTED && now - lastTaskPoll >= 5000) {
-    HTTPClient http;
-    http.begin(String(BACKEND_URL) + "/api/hermes/task");
-    addBackendHeaders(http);
-    if (http.GET() == HTTP_CODE_OK) {
-      JsonDocument response;
-      if (!deserializeJson(response, http.getString())) {
-        hermesConfigured = response["configured"] | false;
-        if (!response["task"].isNull()) serializeJson(response["task"], activeTask);
-        else activeTask = "";
-      }
-    }
-    http.end();
-    lastTaskPoll = now;
   }
 }

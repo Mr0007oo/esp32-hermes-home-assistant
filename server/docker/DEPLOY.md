@@ -15,10 +15,29 @@ characters. Choose `IMAGE_PULL_POLICY=missing` (the default) to use the loaded
 images without pulling when they are present. Then run:
 
 ```sh
-docker network inspect freellm_0007-network >/dev/null 2>&1 || docker network create freellm_0007-network
 docker compose up -d
 docker compose ps
 ```
+
+For Agent Zero with self-hosted research, configure
+`AGENT_ZERO_AUTH_LOGIN`, `AGENT_ZERO_AUTH_PASSWORD`,
+`AGENT_ZERO_OTHER_BASE_URL`, `AGENT_ZERO_OTHER_MODEL`,
+`AGENT_ZERO_OTHER_API_KEY`, and a random `SEARXNG_SECRET` of at least 32
+bytes. Keep those values in local `.env` or Codespaces Secrets; do not commit
+them. Validate both profiles and start the services with:
+
+```sh
+python preflight.py --env-file .env --profile agentic
+python preflight.py --env-file .env --profile research
+docker compose --profile agentic --profile research up -d assistant agent-zero searxng
+```
+
+The research profile pins SearXNG to the schema-reviewed image digest, mounts
+`searxng/settings.yml` and `searxng/limiter.toml` read-only, enables HTML and
+JSON formats, and keeps the SearXNG limiter enabled. The internal Valkey service
+and its AOF volume back limiter counters; Valkey is not published to the host.
+Only loopback proxy addresses are trusted. Direct Docker clients are rate-limited
+using their peer IPs.
 
 The bundle's `.env.example` already pins the matching image tag.
 

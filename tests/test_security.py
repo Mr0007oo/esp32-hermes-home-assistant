@@ -48,24 +48,20 @@ def test_production_admin_password_has_no_minimum_length(monkeypatch):
         Settings.from_env()
 
 
-def test_provider_keys_do_not_use_local_secret_length_rules(monkeypatch):
+def test_agent_zero_key_does_not_use_local_secret_length_rules(monkeypatch):
     monkeypatch.setenv("UNIT_TEST_MODE", "false")
     monkeypatch.setenv("ADMIN_USERNAME", "admin")
     monkeypatch.setenv("ADMIN_PASSWORD", "p" * 32)
     monkeypatch.setenv("ADMIN_SESSION_SECRET", "s" * 32)
     monkeypatch.setenv("ESP32_API_KEY", "e" * 32)
     monkeypatch.setenv("MCP_CLIENT_API_KEY", "m" * 32)
-    monkeypatch.setenv("OPENAI_BASE_URL", "https://provider.example/v1/")
-    monkeypatch.setenv("OPENAI_API_KEY", "short-provider-token")
-    monkeypatch.setenv("OPENAI_MODEL", "model")
-    monkeypatch.setenv("HERMES_BASE_URL", "https://hermes.example")
-    monkeypatch.setenv("HERMES_API_KEY", "short-hermes-token")
+    monkeypatch.setenv("AGENT_ZERO_BASE_URL", "https://agent-zero.example")
+    monkeypatch.setenv("AGENT_ZERO_API_KEY", "short-agent-zero-token")
 
     settings = Settings.from_env()
 
-    assert settings.openai_configured
-    assert settings.hermes_configured
-    assert settings.openai_base_url == "https://provider.example/v1"
+    assert settings.brain_mode == "agent_zero"
+    assert settings.agent_zero_base_url == "https://agent-zero.example"
 
 
 def test_secret_redaction_removes_keys_and_secret_values():
@@ -74,14 +70,14 @@ def test_secret_redaction_removes_keys_and_secret_values():
         admin_password="admin-secret-value",
         esp32_api_key="esp32-secret-value",
         mcp_client_api_key="mcp-secret-value",
-        hermes_api_key="hermes-secret-value",
+        agent_zero_api_key="agent-zero-secret-value",
     )
     output = redact_secrets(
         {
             "ESP32_API_KEY": settings.esp32_api_key,
             "nested": {
                 "mcp_client_api_key": settings.mcp_client_api_key,
-                "message": f"unsafe token {settings.hermes_api_key}",
+                "message": f"unsafe token {settings.agent_zero_api_key}",
                 "status": "online",
             },
         },
@@ -92,7 +88,7 @@ def test_secret_redaction_removes_keys_and_secret_values():
         settings.admin_password,
         settings.esp32_api_key,
         settings.mcp_client_api_key,
-        settings.hermes_api_key,
+        settings.agent_zero_api_key,
     ):
         assert secret not in serialized
     assert "ESP32_API_KEY" not in serialized

@@ -1,12 +1,10 @@
 import difflib
-import http.server
 import json
 import os
 import secrets
 import socket
 import subprocess
 import sys
-import threading
 import time
 import wave
 from io import BytesIO
@@ -27,15 +25,11 @@ ROOT = Path(__file__).resolve().parents[2]
 WHISPER_DIR = ROOT / "server/docker/faster-whisper"
 KOKORO_DIR = ROOT / "server/docker/kokoro-onnx"
 ASSISTANT_DIR = ROOT / "server/docker/assistant-mcp-server"
-INPUT_TEXT = "Hello Hermes, tell me your name and what you can do."
-MOCK_REPLY = (
-    "I am Hermes, your home assistant. I can answer questions and describe device "
-    "status; hardware actions remain subject to approval."
-)
+INPUT_TEXT = "Hello Assistant, tell me your name and what you can do."
 ARTIFACT_DIR = Path(
     os.getenv(
         "SPEECH_INTEGRATION_ARTIFACT_DIR",
-        str(Path(os.getenv("TMPDIR", "/tmp")) / "hermes-speech-artifacts"),
+        str(Path(os.getenv("TMPDIR", "/tmp")) / "assistant-speech-artifacts"),
     )
 )
 
@@ -80,34 +74,7 @@ def normalized(text: str) -> str:
 
 def test_real_microphone_stt_mocked_llm_kokoro_and_browser_playback():
     ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
-    ports = {name: free_port() for name in ("mock", "whisper", "kokoro", "assistant")}
-    provider_requests = []
-
-    class MockProviderHandler(http.server.BaseHTTPRequestHandler):
-        def do_POST(self):
-            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            provider_requests.append(
-                {
-                    "path": self.path,
-                    "authorization": self.headers.get("Authorization"),
-                    "body": body,
-                }
-            )
-            payload = json.dumps(
-                {"choices": [{"message": {"role": "assistant", "content": MOCK_REPLY}}]}
-            ).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
-
-        def log_message(self, _format, *_args):
-            return
-
-    provider = http.server.ThreadingHTTPServer(("127.0.0.1", ports["mock"]), MockProviderHandler)
-    provider_thread = threading.Thread(target=provider.serve_forever, daemon=True)
-    provider_thread.start()
+    ports = {name: free_port() for name in ("whisper", "kokoro", "assistant")}
 
     credentials = {
         "ADMIN_USERNAME": "voice-integration-admin",
@@ -119,15 +86,15 @@ def test_real_microphone_stt_mocked_llm_kokoro_and_browser_playback():
     model_env = {
         "WHISPER_MODEL": "base",
         "WHISPER_MODEL_CACHE": os.getenv(
-            "WHISPER_MODEL_CACHE", str(Path(os.getenv("TMPDIR", "/tmp")) / "hermes-speech-models/whisper")
+            "WHISPER_MODEL_CACHE", str(Path(os.getenv("TMPDIR", "/tmp")) / "assistant-speech-models/whisper")
         ),
         "WHISPER_MAX_AUDIO_BYTES": "26214400",
         "WHISPER_REQUEST_TIMEOUT_SECONDS": "300",
         "KOKORO_MODEL_PATH": os.getenv(
-            "KOKORO_MODEL_PATH", str(Path(os.getenv("TMPDIR", "/tmp")) / "hermes-speech-models/kokoro-v1.0.onnx")
+            "KOKORO_MODEL_PATH", str(Path(os.getenv("TMPDIR", "/tmp")) / "assistant-speech-models/kokoro-v1.0.onnx")
         ),
         "KOKORO_VOICES_PATH": os.getenv(
-            "KOKORO_VOICES_PATH", str(Path(os.getenv("TMPDIR", "/tmp")) / "hermes-speech-models/voices-v1.0.bin")
+            "KOKORO_VOICES_PATH", str(Path(os.getenv("TMPDIR", "/tmp")) / "assistant-speech-models/voices-v1.0.bin")
         ),
         "KOKORO_MODEL_URL": os.getenv(
             "KOKORO_MODEL_URL",
@@ -170,12 +137,9 @@ def test_real_microphone_stt_mocked_llm_kokoro_and_browser_playback():
             "ESP32_BASE_URL": "",
             "ESP32_SIMULATION": "true",
             "REQUIRE_COMMAND_APPROVAL": "true",
-            "HERMES_BASE_URL": "",
-            "HERMES_API_KEY": "",
             "CORS_ALLOWED_ORIGINS": f"http://127.0.0.1:{ports['assistant']}",
-            "OPENAI_BASE_URL": f"http://127.0.0.1:{ports['mock']}/v1",
-            "OPENAI_API_KEY": "local-mock-token",
-            "OPENAI_MODEL": "hermes-test-mock",
+            "AGENT_ZERO_BASE_URL": "",
+            "AGENT_ZERO_API_KEY": "",
             "WHISPER_BASE_URL": f"http://127.0.0.1:{ports['whisper']}",
             "KOKORO_BASE_URL": f"http://127.0.0.1:{ports['kokoro']}",
             "PYTHONPATH": os.pathsep.join(
@@ -284,7 +248,7 @@ def test_real_microphone_stt_mocked_llm_kokoro_and_browser_playback():
             page.get_by_role("button", name="Secure Login").click()
             expect(page.locator("#app")).to_be_visible(timeout=15000)
             capabilities = page.request.get(f"{api_base}/api/capabilities").json()
-            assert capabilities["brain_mode"] == "openai_compatible"
+            assert capabilities["brain_mode"] == "simulation"
 
             tts_response = {}
 
@@ -301,9 +265,9 @@ def test_real_microphone_stt_mocked_llm_kokoro_and_browser_playback():
             page.wait_for_timeout(int((input_duration + 1.2) * 1000))
             page.get_by_role("button", name="Toggle Mic").click()
             expect(page.locator("#transcript")).to_contain_text(
-                "Hello Hermes", timeout=60000
+                "Hello Assistant", timeout=60000
             )
-            expect(page.locator("#chatLog")).to_contain_text(MOCK_REPLY, timeout=60000)
+            expect(page.locator("#chatLog")).to_contain_text("simulation mode", timeout=60000)
             page.wait_for_function(
                 "() => { const player = document.querySelector('#audioReply'); "
                 "return player.readyState >= 2 && Number.isFinite(player.duration) && player.duration > 0; }",
@@ -335,11 +299,6 @@ def test_real_microphone_stt_mocked_llm_kokoro_and_browser_playback():
             browser = None
 
         assert difflib.SequenceMatcher(None, normalized(INPUT_TEXT), normalized(transcript)).ratio() >= 0.65
-        assert provider_requests
-        assert provider_requests[0]["path"] == "/v1/chat/completions"
-        assert provider_requests[0]["authorization"] == "Bearer local-mock-token"
-        assert provider_requests[0]["body"]["model"] == "hermes-test-mock"
-        assert provider_requests[0]["body"]["messages"][-1]["content"] == transcript
         assert tts_response["status"] == 200
         assert tts_response["headers"]["content-type"].startswith("audio/wav")
         tts_path = ARTIFACT_DIR / "voice-pipeline-response.wav"
@@ -353,8 +312,8 @@ def test_real_microphone_stt_mocked_llm_kokoro_and_browser_playback():
             "input_text": INPUT_TEXT,
             "stt_transcript": transcript,
             "brain_mode": capabilities["brain_mode"],
-            "llm_provider": "local OpenAI-compatible test mock; live provider credentials unavailable",
-            "assistant_response": MOCK_REPLY,
+            "llm_provider": "simulation mode; Agent Zero credentials unavailable",
+            "assistant_response": "simulation mode",
             "tts": {
                 "content_type": tts_response["headers"]["content-type"],
                 "voice_id": tts_response["headers"].get("x-voice-id"),
@@ -379,6 +338,3 @@ def test_real_microphone_stt_mocked_llm_kokoro_and_browser_playback():
             stop_process(process)
         for log in service_logs:
             log.close()
-        provider.shutdown()
-        provider.server_close()
-        provider_thread.join(timeout=5)

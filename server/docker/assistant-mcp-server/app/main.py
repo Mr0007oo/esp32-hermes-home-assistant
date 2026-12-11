@@ -31,6 +31,16 @@ from .state import runtime, utc_now
 from .tools import TOOLS, ToolHandlers
 from .router import BrainRouter
 from .security import redact_secrets
+from .activity import ActivityEventBus
+from .agent_zero import AgentZeroError, AgentZeroService
+from .home_assistant import (
+    AmbiguousEntityError,
+    HomeAssistantError,
+    HomeAssistantService,
+)
+from .voice_settings import VoiceSettingsStore
+from .search import SearchProviderManager, fetch_page_text
+from .voice_registry import voice_registry
 
 settings = Settings.from_env()
 MAX_STT_AUDIO_BYTES = int(os.getenv("WHISPER_MAX_AUDIO_BYTES", str(25 * 1024 * 1024)))
@@ -39,7 +49,26 @@ if MAX_STT_AUDIO_BYTES < 1:
 runtime.tts_language = settings.tts_language
 runtime.tts_gender = settings.tts_gender
 tools = ToolHandlers(settings, runtime)
-brain = BrainRouter(settings, runtime, tools)
+activity_bus = ActivityEventBus()
+agent_zero = AgentZeroService(
+    settings.agent_zero_base_url,
+    settings.agent_zero_api_key,
+    activity_bus,
+    runtime,
+    settings.agent_zero_timeout_sec,
+    settings.agent_zero_api_path,
+)
+home_assistant = HomeAssistantService(
+    settings.home_assistant_base_url,
+    settings.home_assistant_token,
+    activity_bus,
+    runtime,
+    settings.home_assistant_timeout_sec,
+    settings.home_assistant_verify_attempts,
+)
+tools.set_home_assistant(home_assistant)
+brain = BrainRouter(settings, runtime, tools, agent_zero, home_assistant)
+voice_settings = VoiceSettingsStore()
 app = FastAPI(title=settings.dashboard_title, version="1.0.0")
 app.add_middleware(
     CORSMiddleware,
@@ -91,24 +120,8 @@ else:
     STATIC_DIR = Path(__file__).parent.parent / "static"
 
 
-async def notify_hermes_approval(approval: dict[str, Any]) -> None:
-    if not settings.hermes_configured:
-        return
-    async with httpx.AsyncClient(timeout=20) as client:
-        response = await client.post(
-            f"{settings.hermes_base_url}/api/approvals/{approval['approval_id']}/resolve",
-            headers={"Authorization": f"Bearer {settings.hermes_api_key}"},
-            json={
-                "task_id": approval["task_id"],
-                "decision": approval["decision"],
-                "status": approval["status"],
-            },
-        )
-        response.raise_for_status()
-
-
 approval_manager = ApprovalManager(
-    runtime, settings.approval_timeout_sec, notifier=notify_hermes_approval
+    runtime, settings.approval_timeout_sec
 )
 
 
@@ -142,24 +155,6 @@ def any_client_required(request: Request) -> str:
     return require_admin_mcp_or_device(request, settings)
 
 
-def agent_required(request: Request) -> str:
-    identity = request_identity(request, settings)
-    if identity in {"admin", "mcp"}:
-        return identity
-    authorization = request.headers.get("authorization", "")
-    scheme, _, bearer = authorization.partition(" ")
-    if (
-        settings.hermes_configured
-        and scheme.lower() == "bearer"
-        and hmac.compare_digest(bearer, settings.hermes_api_key)
-    ):
-        return "hermes"
-    raise HTTPException(
-        status_code=401,
-        detail="Admin session, MCP client key, or configured Hermes API key required",
-    )
-
-
 def esp32_required(request: Request) -> str:
     if request_identity(request, settings) == "esp32":
         return "esp32"
@@ -180,11 +175,37 @@ class HeartbeatRequest(BaseModel):
 class VoiceRequest(BaseModel):
     language: str = Field(min_length=2, max_length=20)
     gender: str = "female"
+    speed: float = Field(default=1.0, ge=0.5, le=2.0)
 
 
-class TaskEvent(BaseModel):
-    task: dict[str, Any]
-    timestamp: str | None = None
+class VoiceSettingsRequest(BaseModel):
+    default_language: str | None = None
+    default_gender: Literal["male", "female"] | None = None
+    selected_voice: str | None = None
+    per_language_preferred_voice: dict[str, str] | None = None
+    speech_speed: float | None = Field(default=None, ge=0.5, le=2.0)
+    progress_narration: bool | None = None
+    final_tts: bool | None = None
+
+
+class SearchRequest(BaseModel):
+    query: str = Field(min_length=1, max_length=1000)
+    limit: int = Field(default=5, ge=1, le=10)
+
+
+class AgentZeroTaskRequest(BaseModel):
+    prompt: str = Field(min_length=1, max_length=4000)
+    conversation_id: str | None = Field(default=None, max_length=256)
+
+
+class HomeAssistantControlRequest(BaseModel):
+    entity_id: str = Field(min_length=3, max_length=128)
+    service: str = Field(min_length=1, max_length=64)
+    data: dict[str, Any] = Field(default_factory=dict)
+
+
+class HomeAssistantEntityRequest(BaseModel):
+    entity_id: str = Field(min_length=3, max_length=128)
 
 
 class LoginRequest(BaseModel):
@@ -238,12 +259,25 @@ class DeviceControlRequest(BaseModel):
 login_failures: dict[str, list[float]] = {}
 
 
-@app.get("/", include_in_schema=False)
-async def dashboard():
+def dashboard_file() -> Path:
     index = WEB_DIR / "index.html"
     if not index.is_file():
         index = STATIC_DIR / "index.html"
-    return FileResponse(index)
+    return index
+
+
+@app.get("/", include_in_schema=False)
+async def dashboard():
+    return FileResponse(dashboard_file())
+
+
+@app.get("/home", include_in_schema=False)
+@app.get("/devices", include_in_schema=False)
+@app.get("/connect", include_in_schema=False)
+@app.get("/flasher", include_in_schema=False)
+@app.get("/secrets", include_in_schema=False)
+async def dashboard_route():
+    return FileResponse(dashboard_file())
 
 
 @app.get("/wrapper.js", include_in_schema=False)
@@ -332,6 +366,35 @@ async def status(_: str = Depends(admin_required)):
     }
 
 
+@app.get("/api/configuration/status")
+async def configuration_status(_: str = Depends(admin_required)):
+    return {
+        "admin_authentication": settings.admin_auth_configured,
+        "agent_zero": {
+            "configured": agent_zero.configured,
+            "base_url_configured": bool(settings.agent_zero_base_url),
+            "api_key_configured": bool(settings.agent_zero_api_key),
+        },
+        "home_assistant": {
+            "configured": home_assistant.configured,
+            "base_url_configured": bool(settings.home_assistant_base_url),
+            "token_configured": bool(settings.home_assistant_token),
+        },
+        "esp32": {
+            "api_key_configured": settings.esp32_auth_configured,
+            "base_url_configured": bool(settings.esp32_base_url),
+            "simulation": settings.simulation,
+        },
+        "voice": {
+            "whisper_url_configured": bool(settings.whisper_base_url),
+            "kokoro_url_configured": bool(settings.kokoro_base_url),
+            "settings_path_configured": bool(settings.tts_language and settings.tts_gender),
+        },
+        "storage": "local environment configuration",
+        "secret_values_exposed": False,
+    }
+
+
 @app.get("/api/devices")
 async def list_devices(_: str = Depends(admin_required)):
     try:
@@ -386,6 +449,73 @@ async def control_device(
         raise HTTPException(status_code=502, detail=f"Device control failed: {exc}") from exc
 
 
+@app.get("/api/home-assistant/health")
+async def home_assistant_health(_: str = Depends(admin_required)):
+    return await home_assistant.health()
+
+
+@app.get("/api/home-assistant/entities")
+async def home_assistant_entities(
+    domain: str | None = None,
+    available: bool | None = None,
+    _: str = Depends(admin_required),
+):
+    try:
+        entities = await home_assistant.list_entities()
+        if domain:
+            entities = [entity for entity in entities if entity["domain"] == domain]
+        if available is not None:
+            entities = [entity for entity in entities if entity["available"] is available]
+        return {"entities": entities}
+    except HomeAssistantError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get("/api/home-assistant/services")
+async def home_assistant_services(_: str = Depends(admin_required)):
+    try:
+        return {"services": await home_assistant.list_services()}
+    except HomeAssistantError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post("/api/home-assistant/state")
+async def home_assistant_state(
+    request: HomeAssistantEntityRequest, _: str = Depends(admin_required)
+):
+    try:
+        return await home_assistant.get_state(request.entity_id)
+    except HomeAssistantError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get("/api/home-assistant/entities/{entity_id:path}")
+async def home_assistant_entity_state(
+    entity_id: str, _: str = Depends(admin_required)
+):
+    try:
+        return await home_assistant.get_state(entity_id)
+    except HomeAssistantError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post("/api/home-assistant/control")
+async def home_assistant_control(
+    request: HomeAssistantControlRequest, _: str = Depends(admin_required)
+):
+    try:
+        return await home_assistant.operate(
+            request.entity_id, request.service, request.data
+        )
+    except AmbiguousEntityError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"message": str(exc), "candidates": exc.candidates},
+        ) from exc
+    except HomeAssistantError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
 @app.get("/api/tools")
 async def list_tools(_: str = Depends(admin_or_mcp_required)):
     return {"tools": TOOLS}
@@ -410,9 +540,48 @@ async def chat(request: ChatRequest, _: str = Depends(any_client_required)):
     return await brain.chat(request.message)
 
 
+@app.get("/api/agent-zero/health")
+async def agent_zero_health(_: str = Depends(admin_or_mcp_required)):
+    return await agent_zero.health()
+
+
+@app.post("/api/agent-zero/tasks", status_code=202)
+async def submit_agent_zero_task(
+    request: AgentZeroTaskRequest, _: str = Depends(any_client_required)
+):
+    try:
+        task = await agent_zero.submit(request.prompt, request.conversation_id)
+    except AgentZeroError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return {"task": task.as_dict()}
+
+
+@app.get("/api/agent-zero/tasks/{task_id}")
+async def get_agent_zero_task(task_id: str, _: str = Depends(any_client_required)):
+    try:
+        task = agent_zero.tasks[task_id]
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Agent Zero task not found") from exc
+    return {"task": task.as_dict()}
+
+
+@app.post("/api/agent-zero/tasks/{task_id}/cancel")
+async def cancel_agent_zero_task(task_id: str, _: str = Depends(any_client_required)):
+    try:
+        task = await agent_zero.cancel(task_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Agent Zero task not found") from exc
+    return {"task": task.as_dict()}
+
+
 @app.get("/api/voice")
 async def get_voice(_: str = Depends(admin_or_mcp_required)):
-    return {"language": runtime.tts_language, "gender": runtime.tts_gender}
+    return {
+        "language": runtime.tts_language,
+        "gender": runtime.tts_gender,
+        "registry": voice_registry(),
+        "settings": voice_settings.data,
+    }
 
 
 @app.post("/api/voice")
@@ -424,6 +593,52 @@ async def set_voice(request: VoiceRequest, _: str = Depends(admin_or_mcp_require
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return result
+
+
+@app.patch("/api/voice/settings")
+async def update_voice_settings(
+    request: VoiceSettingsRequest, _: str = Depends(admin_required)
+):
+    patch = request.model_dump(exclude_none=True)
+    try:
+        settings_data = voice_settings.update(patch)
+        if "default_language" in patch or "default_gender" in patch:
+            language = settings_data["default_language"]
+            gender = settings_data["default_gender"]
+            await tools.call("set_tts_language", {"language": language, "gender": gender})
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"settings": settings_data, "registry": voice_registry()}
+
+
+@app.get("/api/voice/registry")
+async def get_voice_registry(_: str = Depends(admin_or_mcp_required)):
+    return {"registry": voice_registry()}
+
+
+@app.post("/api/research/search")
+async def search_web(request: SearchRequest, _: str = Depends(admin_or_mcp_required)):
+    manager = SearchProviderManager(settings.searxng_base_url)
+    try:
+        results = await manager.search(request.query, request.limit)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Web search failed: {exc}") from exc
+    return {"query": request.query, "results": results}
+
+
+@app.post("/api/research/page")
+async def browse_page(request: SearchRequest, _: str = Depends(admin_or_mcp_required)):
+    url = request.query
+    try:
+        page = await fetch_page_text(url)
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"Page retrieval failed: {exc}") from exc
+    return page
+
+
+@app.get("/api/activity")
+async def get_activity(_: str = Depends(admin_or_mcp_required)):
+    return {"events": list(activity_bus.history), "configured": True}
 
 
 @app.post("/api/device/heartbeat")
@@ -441,53 +656,6 @@ async def device_heartbeat(
         "last_heartbeat": runtime.last_heartbeat,
     })
     return {"ok": True, "last_heartbeat": runtime.last_heartbeat}
-
-
-@app.post("/api/hermes/task")
-async def update_hermes_task(
-    request: TaskEvent, _: str = Depends(agent_required)
-):
-    timestamp = request.timestamp or utc_now()
-    runtime.active_task = redact_secrets({**request.task, "timestamp": timestamp}, settings)
-    event = {
-        "type": "hermes_task",
-        "task": runtime.active_task,
-        "timestamp": timestamp,
-    }
-    await runtime.publish(event)
-    return {"ok": True}
-
-
-@app.post("/api/hermes/event")
-async def forward_hermes_event(
-    request: TaskEvent, _: str = Depends(agent_required)
-):
-    if not settings.hermes_configured:
-        raise HTTPException(status_code=409, detail="Hermes mode is not configured")
-    timestamp = request.timestamp or utc_now()
-    try:
-        async with httpx.AsyncClient(timeout=30) as client:
-            response = await client.post(
-                f"{settings.hermes_base_url}/api/events",
-                headers={"Authorization": f"Bearer {settings.hermes_api_key}"},
-                json={"task": redact_secrets(request.task, settings), "timestamp": timestamp},
-            )
-            response.raise_for_status()
-    except httpx.HTTPError as exc:
-        raise HTTPException(status_code=502, detail=f"Hermes event forwarding failed: {exc}") from exc
-    runtime.active_task = redact_secrets({**request.task, "timestamp": timestamp}, settings)
-    await runtime.publish({
-        "type": "hermes_task", "task": runtime.active_task, "timestamp": timestamp
-    })
-    return {"ok": True}
-
-
-@app.get("/api/hermes/task")
-async def get_hermes_task(_: str = Depends(any_client_required)):
-    return {
-        "task": redact_secrets(runtime.active_task, settings),
-        "configured": settings.hermes_configured,
-    }
 
 
 def _dashboard_presence_key(
@@ -536,7 +704,7 @@ async def dashboard_speaking(
 
 @app.post("/api/approvals/request", status_code=202)
 async def request_approval(
-    request: ApprovalRequest, _: str = Depends(agent_required)
+    request: ApprovalRequest, _: str = Depends(admin_or_mcp_required)
 ):
     if not settings.require_command_approval:
         raise HTTPException(status_code=409, detail="Command approval is disabled")
@@ -578,7 +746,7 @@ async def resolve_approval(
     except httpx.HTTPError as exc:
         raise HTTPException(
             status_code=502,
-            detail=f"Decision was recorded locally, but Hermes notification failed: {exc}",
+            detail=f"Decision was recorded locally, but notification failed: {exc}",
         ) from exc
     return {"approval": approval}
 

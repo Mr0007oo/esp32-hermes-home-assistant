@@ -2,22 +2,12 @@ from datetime import datetime, timezone
 from .config import Settings
 from .state import RuntimeState
 
-HERMES_CAPABILITIES = [
+AGENT_ZERO_CAPABILITIES = [
     "autonomous multi-step agent",
     "web page browsing",
     "research & report generation",
     "computer/tool orchestration",
     "ESP32 and PCA9685 smart-home control",
-]
-OPENAI_CAPABILITIES = [
-    "generic Q&A chatbot",
-    "conversational assistance",
-    "TTS language switching",
-    "direct ESP32 and PCA9685 device control",
-]
-OPENAI_INACTIVE_CAPABILITIES = [
-    "web browsing",
-    "computer-use agent tasks",
 ]
 SIMULATION_CAPABILITIES = [
     "generic Q&A chatbot simulation",
@@ -34,12 +24,11 @@ def build_manifest(settings: Settings, state: RuntimeState) -> dict:
         if last.tzinfo is None:
             last = last.replace(tzinfo=timezone.utc)
         connected = (datetime.now(timezone.utc) - last).total_seconds() <= settings.heartbeat_timeout
-    if settings.brain_mode == "hermes":
-        allowed = HERMES_CAPABILITIES.copy()
-    elif settings.brain_mode == "openai_compatible":
-        allowed = OPENAI_CAPABILITIES.copy()
-    else:
-        allowed = SIMULATION_CAPABILITIES.copy()
+    allowed = (
+        AGENT_ZERO_CAPABILITIES.copy()
+        if settings.brain_mode == "agent_zero"
+        else SIMULATION_CAPABILITIES.copy()
+    )
     simulation_active = not connected and settings.simulation
     pca9685_present = bool(state.device_status.get("pca9685_present", False))
     hardware_state = (
@@ -56,15 +45,10 @@ def build_manifest(settings: Settings, state: RuntimeState) -> dict:
         "project_description": settings.project_description,
         "brain_mode": settings.brain_mode,
         "integrations": {
-            "hermes_configured": settings.hermes_configured,
-            "openai_compatible_configured": settings.openai_configured,
+            "agent_zero_configured": settings.brain_mode == "agent_zero",
         },
         "allowed_capabilities": allowed,
-        "inactive_capabilities": (
-            OPENAI_INACTIVE_CAPABILITIES.copy()
-            if settings.brain_mode == "openai_compatible"
-            else []
-        ),
+        "inactive_capabilities": [],
         "esp32": {
             "connected": connected,
             "last_heartbeat": state.last_heartbeat,

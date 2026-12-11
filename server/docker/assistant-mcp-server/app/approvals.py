@@ -150,4 +150,4 @@ class ApprovalManager:
         except httpx.HTTPError as exc:
             if not background:
                 raise
-            logger.error("Hermes approval notification failed for %s: %s", item["approval_id"], exc)
+            logger.error("Approval notification failed for %s: %s", item["approval_id"], exc)
